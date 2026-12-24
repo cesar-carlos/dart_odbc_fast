@@ -5,10 +5,7 @@ use odbc_api::{
     DataType, IntoParameter, Nullability, Nullable,
 };
 
-#[cfg(windows)]
 type NullTextBox = odbc_api::parameter::VarWCharBox;
-#[cfg(not(windows))]
-type NullTextBox = odbc_api::parameter::VarCharBox;
 
 pub(crate) const TAG_NULL: u8 = 0;
 pub(crate) const TAG_STRING: u8 = 1;

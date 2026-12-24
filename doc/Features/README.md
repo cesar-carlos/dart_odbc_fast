@@ -25,6 +25,9 @@ the expected tests ran. Integration targets and live prerequisites are in
 
 ## Continuing work
 
+[Issue #22 plan](PLANO_ISSUE_22.md) covers [large parameters](issue-22/parameters.md),
+[SQL Unicode](issue-22/unicode.md) and [CLI bundles](issue-22/bundle.md).
+
 Use the [backlog](PENDING_IMPLEMENTATIONS.md) only for open decisions or
 external validation. Follow the relevant issue for an active task. On handoff
 record the affected symbol, what changed, the last check and the next

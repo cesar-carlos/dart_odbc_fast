@@ -39,3 +39,20 @@ pub(crate) use streaming_session::RowMajorBlockSession;
 /// inline. Cells advertising more than this fall back to the per-row path
 /// where memory is allocated on demand rather than per (batch_size × cell).
 pub const MAX_INLINE_VAR_LEN_BYTES: usize = 256 * 1024;
+
+/// Unbinding the buffer leaves SQL_ATTR_ROW_ARRAY_SIZE on the statement.
+/// The next result may need per-row SQLGetData, which fails with HY109 on
+/// SQL Server if the previous block size is still active.
+pub(super) fn unbind_block_cursor<C: odbc_api::Cursor, B>(
+    block: odbc_api::BlockCursor<C, B>,
+) -> crate::error::Result<C> {
+    use odbc_api::handles::Statement;
+
+    let (mut cursor, _buffer) = block.unbind()?;
+    {
+        let mut stmt = cursor.as_stmt_ref();
+        // SAFETY: unbind detached all column buffers and the rows-fetched pointer.
+        unsafe { stmt.set_row_array_size(1) }.into_result(&stmt)?;
+    }
+    Ok(cursor)
+}

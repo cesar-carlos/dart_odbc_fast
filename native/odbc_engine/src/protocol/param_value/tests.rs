@@ -1,6 +1,7 @@
 use super::*;
+use crate::engine::dbms_info::bind_driver_inputs;
 use odbc_api::{
-    handles::{HasDataType, ParameterDescription},
+    handles::{CData, HasDataType, ParameterDescription},
     DataType, Nullability,
 };
 use std::num::NonZeroUsize;
@@ -786,6 +787,95 @@ fn should_bind_null_with_numeric_family_description() {
         DataType::Numeric {
             precision: 10,
             scale: 2
+        }
+    );
+}
+
+#[test]
+fn should_bind_max_when_sql_server_input_exceeds_inline_size() {
+    for n in [7999, 8000, 8001, 1048576] {
+        let input = param_values_to_input_params(&[ParamValue::Binary(vec![42; n])]).unwrap();
+        let bound = bind_driver_inputs(input, || Ok("sqlserver")).unwrap();
+        assert_eq!(bound[0].buffer_length(), n as isize);
+        assert_eq!(
+            bound[0].data_type(),
+            DataType::Varbinary {
+                length: NonZeroUsize::new(n).filter(|_| n <= 8000)
+            }
+        );
+    }
+    for n in [3999, 4000, 4001, 8001] {
+        let input =
+            param_values_to_input_params(&[ParamValue::String("\u{f1}".repeat(n))]).unwrap();
+        let bound = bind_driver_inputs(input, || Ok("sqlserver")).unwrap();
+        assert_eq!(bound[0].buffer_length(), (n * 2) as isize);
+        assert_eq!(
+            bound[0].data_type(),
+            DataType::WVarchar {
+                length: NonZeroUsize::new(n).filter(|_| n <= 4000)
+            }
+        );
+    }
+}
+
+#[test]
+fn should_keep_normal_lengths_when_driver_is_not_sql_server() {
+    let input = param_values_to_input_params(&[
+        ParamValue::Binary(vec![0; 8001]),
+        ParamValue::String("a".repeat(4001)),
+    ])
+    .unwrap();
+    let bound = bind_driver_inputs(input, || Ok("postgresql")).unwrap();
+    assert_eq!(
+        bound[0].data_type(),
+        DataType::Varbinary {
+            length: NonZeroUsize::new(8001)
+        }
+    );
+    assert_eq!(
+        bound[1].data_type(),
+        DataType::WLongVarchar {
+            length: NonZeroUsize::new(4001)
+        }
+    );
+}
+
+#[test]
+fn should_preserve_utf16_units_when_sql_contains_unicode() {
+    for text in ["", "abc", "\u{d1}and\u{fa} \u{e1}\u{e9}", "\u{1f642}"] {
+        let sql = odbc_api::handles::SqlText::new(text);
+        assert_eq!(sql.len_char(), text.encode_utf16().count());
+    }
+}
+
+#[test]
+fn should_preserve_described_null_when_large_input_shares_a_statement() {
+    let binary = DataType::Varbinary {
+        length: NonZeroUsize::new(16000),
+    };
+    let desc = ParameterDescription {
+        data_type: binary,
+        nullability: Nullability::Nullable,
+    };
+    let params = [ParamValue::Null, ParamValue::Binary(vec![0; 16000])];
+    let inputs = param_values_to_input_params_with_descriptions(&params, &[desc, desc]).unwrap();
+    let bound = bind_driver_inputs(inputs, || Ok("sqlserver")).unwrap();
+    assert_eq!(bound[0].data_type(), binary);
+    assert_eq!(bound[1].data_type(), DataType::Varbinary { length: None });
+}
+
+#[test]
+fn should_avoid_driver_lookup_when_inputs_fit_inline() {
+    let params = [
+        ParamValue::Binary(vec![0; 8000]),
+        ParamValue::String("\u{1f642}".repeat(2000)),
+    ];
+    let inputs = param_values_to_input_params(&params).unwrap();
+    let bound = bind_driver_inputs(inputs, || panic!("unexpected SQLGetInfo")).unwrap();
+    assert_eq!(
+        bound[1].data_type(),
+        DataType::WVarchar {
+            length: NonZeroUsize::new(4000)
         }
     );
 }

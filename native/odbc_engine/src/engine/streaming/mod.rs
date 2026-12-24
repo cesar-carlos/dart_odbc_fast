@@ -30,3 +30,38 @@ pub use state::{
     AsyncStreamStatus, AsyncStreamingState, BatchedStreamingState, StreamState, StreamingState,
 };
 pub use worker::StreamingExecutor;
+
+/// Use the same binding rules for single and multi-result streaming, even
+/// when a NULL marker requires descriptions from the prepared statement.
+fn execute_stream_cursor<'a, S: odbc_api::handles::AsStatementRef>(
+    conn: &odbc_api::Connection<'static>,
+    stmt: &'a mut odbc_api::Prepared<S>,
+    params: &[crate::protocol::ParamValue],
+    inference_unavailable: bool,
+) -> crate::error::Result<Option<odbc_api::CursorImpl<odbc_api::handles::StatementRef<'a>>>> {
+    use crate::engine::dbms_info::bind_connection_inputs;
+    use crate::error::OdbcError;
+    use crate::protocol::param_values_to_input_params_with_descriptions;
+
+    if params.is_empty() {
+        return stmt.execute(()).map_err(OdbcError::from);
+    }
+    let inputs = if inference_unavailable {
+        None
+    } else {
+        crate::handles::prepared_params_for_cache(params)?
+    };
+    let inputs = match inputs {
+        Some(inputs) => inputs,
+        None => {
+            let descriptions = stmt
+                .parameter_descriptions()
+                .map_err(OdbcError::from)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(OdbcError::from)?;
+            param_values_to_input_params_with_descriptions(params, &descriptions)?
+        }
+    };
+    let inputs = bind_connection_inputs(conn, inputs)?;
+    stmt.execute(inputs.as_slice()).map_err(OdbcError::from)
+}

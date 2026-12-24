@@ -179,16 +179,36 @@ String? resolvePreferredOdbcEngineFilePath({
   );
 }
 
-/// Returns the loaded [DynamicLibrary] instance.
-///
-/// Resolution order (aligned with `hook/build.dart` / `doc/BUILD.md`):
-/// 1. Preferred on-disk file — local release vs `~/.cache/odbc_fast/...`
-///    using `ODBC_FAST_PREFER_LOCAL_BUILD` and mtime (same policy as the hook)
-/// 2. Native Assets — `package:odbc_fast/<lib>` (hook-registered asset)
-/// 3. System library paths — PATH / LD_LIBRARY_PATH
+/// A CLI bundle stores native assets in lib/ alongside bin/, independently
+/// of the working directory. Only look inside that specific layout.
+@visibleForTesting
+String? bundledOdbcEnginePath(String executable, Uri script) {
+  final program = File(executable);
+  final bin = program.parent;
+  if (bin.uri.pathSegments.where((segment) => segment.isNotEmpty).lastOrNull !=
+      'bin') {
+    return null;
+  }
+  final lib = bin.parent.uri.resolve('lib/');
+  // Linux CLI bundles run an AOT shared object. A source run through
+  // the SDK's bin/dart must never search the SDK's sibling lib/ folder.
+  final name = program.uri.pathSegments.last;
+  final linuxAot = Platform.isLinux &&
+      script == lib.resolveUri(Uri(pathSegments: ['libdartaot$name.so']));
+  if (script != program.uri && !linuxAot) return null;
+  final library = File.fromUri(lib.resolve(_libraryName()));
+  return library.existsSync() ? library.path : null;
+}
+
+/// Explicit override, deployed CLI, development/cache, then system loader.
 DynamicLibrary loadOdbcLibrary() {
   final explicit = explicitNativeLibraryUri();
   if (explicit != null) return DynamicLibrary.open(explicit.toFilePath());
+  final bundled = bundledOdbcEnginePath(
+    Platform.resolvedExecutable,
+    Platform.script,
+  );
+  if (bundled != null) return DynamicLibrary.open(bundled);
   final name = _libraryName();
   final packageRoot = _findPackageRoot();
   final preferred = resolvePreferredOdbcEngineFilePath(
@@ -199,13 +219,7 @@ DynamicLibrary loadOdbcLibrary() {
     return DynamicLibrary.open(preferred);
   }
 
-  // Native Assets (production) - package:odbc_fast/
-  try {
-    return DynamicLibrary.open('package:odbc_fast/$name');
-  } on Object catch (_) {
-    // Native Assets not available, continue to next option
-  }
-
+  // DynamicLibrary.open expects a filesystem path, not a CodeAsset ID.
   // System - PATH/LD_LIBRARY_PATH
   try {
     return DynamicLibrary.open(name);

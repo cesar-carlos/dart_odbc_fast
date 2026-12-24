@@ -41,6 +41,40 @@ Expected output:
 - Windows: `native/target/release/odbc_engine.dll`
 - Linux: `native/target/release/libodbc_engine.so`
 
+## Deploying a Dart CLI
+
+Run `dart pub get` followed by `dart build cli --target=bin/main.dart` in
+the consuming application. [Dart build](https://dart.dev/tools/dart-build)
+runs the package's build hook and bundles the native engine. On Dart 3.11.5,
+`dart compile exe` rejects the hook even if the entry point never imports
+`odbc_fast`.
+
+Distribute the complete `build/cli/<platform>/bundle/` tree. Keep the
+executable in `bin/` and its sibling `lib/` directory intact. The engine is
+`lib/odbc_engine.dll` on Windows or `lib/libodbc_engine.so` on Linux.
+If the Linux SDK emits a separate AOT shared object, keep it in `lib/` too.
+The host still needs the ODBC driver manager and the database driver.
+Linux connections use the `C.UTF-8` character locale on the connecting
+thread while unixODBC selects its encoding. The previous thread locale is
+restored after the connection attempt.
+
+The runtime loader resolves the engine relative to the executable, even
+when you start it from another directory. A complete bundle needs no
+environment overrides. If you see `ODBC engine library not found`, check
+the bundle layout first. For a separate installation, choose one of these
+Linux examples and replace the paths with your own.
+
+```sh
+# Select a specific engine file for this process.
+ODBC_FAST_NATIVE_LIBRARY=/opt/odbc/libodbc_engine.so ./bundle/bin/main
+
+# Let the system loader search a directory as a fallback.
+LD_LIBRARY_PATH="/opt/odbc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./bundle/bin/main
+```
+
+An explicit `ODBC_FAST_NATIVE_LIBRARY` takes precedence over the bundled
+engine. Unset it if it points to a missing file.
+
 ## Native Library Resolution Order
 
 Two layers cooperate: the **build hook** (`hook/build.dart`) chooses which
@@ -52,9 +86,9 @@ runtime.
 The [loader](../lib/infrastructure/native/bindings/library_loader.dart) selects:
 
 1. Explicit file from `ODBC_FAST_NATIVE_LIBRARY` (a missing file is an error).
-2. Local release or versioned cache, choosing the newer modification time
-   (local wins ties); `ODBC_FAST_PREFER_LOCAL_BUILD=true` forces local preference.
-3. Hook-registered Native Asset: `package:odbc_fast/<lib>`.
+2. For a CLI bundle, the engine in `lib/` next to the executable's `bin/`.
+3. Local release or versioned cache by modification time. Local wins ties
+   and `ODBC_FAST_PREFER_LOCAL_BUILD=true` forces local preference.
 4. System library paths (PATH / LD_LIBRARY_PATH).
 
 Local candidates are workspace then crate-local release directories under the

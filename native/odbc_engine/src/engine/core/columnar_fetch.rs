@@ -17,7 +17,9 @@
 //! helper as [`crate::engine::core::block_fetch`] so both fast paths
 //! agree on what is bindable.
 
-use crate::engine::core::block_fetch::{format_date_into, format_time_into, format_timestamp_into};
+use crate::engine::core::block_fetch::{
+    format_date_into, format_time_into, format_timestamp_into, unbind_block_cursor,
+};
 use crate::engine::wide_text::wide_text_to_utf8_vec;
 use crate::error::{OdbcError, Result};
 use crate::protocol::columnar::{ColumnData, ColumnMetadata, RowBufferV2};
@@ -82,7 +84,7 @@ where
         }
     }
 
-    let (cursor, _buffer) = block_cursor.unbind().map_err(OdbcError::from)?;
+    let cursor = unbind_block_cursor(block_cursor)?;
 
     Ok((
         cursor,
@@ -163,8 +165,7 @@ impl<C: Cursor> ColumnarStreamingSession<C> {
     }
 
     pub(crate) fn into_cursor(self) -> Result<C> {
-        let (cursor, _buffer) = self.block_cursor.unbind().map_err(OdbcError::from)?;
-        Ok(cursor)
+        unbind_block_cursor(self.block_cursor)
     }
 }
 

@@ -51,6 +51,19 @@ Validation:
 - Anything else throws `ArgumentError` with an actionable message
   (no silent `toString()` fallback).
 
+#### SQL Server large input parameters
+
+`ParamValueString` and `typedParam(SqlDataType.text, value)` share a UTF-8
+wire representation. The native ODBC client uses wide statement text and
+binds input strings as UTF-16. For SQL Server, input values above
+4,000 UTF-16 units or 8,000 binary bytes use `SQL_WVARCHAR` or
+`SQL_VARBINARY` with `ColumnSize = 0` (`SQL_SS_LENGTH_UNLIMITED`).
+The data pointer, byte indicator and buffer length still describe the
+entire value. This rule also covers streams, native parameter batches and
+IN parameters in calls with output parameters. OUT and INOUT buffer sizes
+are unchanged. A described NULL retains its SQL type. Other engines keep
+the sizes selected by `odbc-api`. See [validation status](../Features/PLANO_ISSUE_22.md).
+
 ### 1.2 Result decoding (native → Dart)
 
 Binary protocol **version 1**, magic `"ODBC"` (`0x4F444243`). Header is

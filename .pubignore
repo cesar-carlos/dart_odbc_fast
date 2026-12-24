@@ -5,6 +5,7 @@ analysis_report_final.txt
 benchmarks/
 tool/
 .github/
+/artifacts/
 /native/
 doc/m*.md
 build/

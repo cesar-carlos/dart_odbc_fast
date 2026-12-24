@@ -13,6 +13,16 @@ Driver-specific behaviour is grouped into seven opt-in
 engine; the runtime resolves the trait via [PluginRegistry](../native/odbc_engine/src/plugins/registry.rs)
 or directly through the per-plugin module.
 
+## Linux input verification
+
+On Ubuntu 22.04 x64 with unixODBC 2.3.9, SQL Server 2022 CU27 returned
+Unicode literals and large text and binary inputs intact with Microsoft
+ODBC Drivers 17.12.1.1 and 18.7.2.1, with prepared handle reuse on and off.
+Checks cover inserts, mixed IN/OUT calls, native batches and multi-result
+queries that switch from block fetching to per-row reads.
+The SQLite3 ODBC 0.9998 control passed the accented literal in direct and
+prepared queries. See the [issue 22 test matrix](Features/PLANO_ISSUE_22.md).
+
 ## Traits
 
 | Trait                | File                                                                                                             | Purpose                                                     |

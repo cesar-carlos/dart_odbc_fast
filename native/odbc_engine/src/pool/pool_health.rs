@@ -1,5 +1,5 @@
 use crate::error::{OdbcError, Result};
-use crate::handles::CachedConnection;
+use crate::handles::{connect_odbc, CachedConnection};
 use odbc_api::{ConnectionOptions, Environment};
 use std::sync::OnceLock;
 
@@ -39,10 +39,11 @@ impl r2d2::ManageConnection for OdbcConnectionManager {
     type Error = OdbcError;
 
     fn connect(&self) -> std::result::Result<Self::Connection, Self::Error> {
-        let conn = self
-            .env
-            .connect_with_connection_string(&self.connection_string, ConnectionOptions::default())
-            .map_err(OdbcError::from)?;
+        let conn = connect_odbc(
+            self.env,
+            &self.connection_string,
+            ConnectionOptions::default(),
+        )?;
         Ok(CachedConnection::new(conn))
     }
 

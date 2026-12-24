@@ -9,10 +9,9 @@ pub(crate) fn batch_query_uses_optimized_path(query: &BatchQuery) -> bool {
 }
 
 /// How [`super::BatchExecutor::execute_batch_optimized`] binds one param set before ODBC I/O.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BatchParamBindingPlan {
     Empty,
-    InferenceDirect,
+    InferenceDirect(Vec<Box<dyn odbc_api::parameter::InputParameter>>),
     PreparedStandard,
     PreparedNullAware,
 }
@@ -23,8 +22,8 @@ pub(crate) fn plan_batch_param_binding(
     if param_values.is_empty() {
         return Ok(BatchParamBindingPlan::Empty);
     }
-    if param_values_to_input_params_with_inference(param_values)?.is_some() {
-        return Ok(BatchParamBindingPlan::InferenceDirect);
+    if let Some(inputs) = param_values_to_input_params_with_inference(param_values)? {
+        return Ok(BatchParamBindingPlan::InferenceDirect(inputs));
     }
     if has_null_param(param_values) {
         return Ok(BatchParamBindingPlan::PreparedNullAware);
@@ -56,37 +55,37 @@ mod tests {
 
     #[test]
     fn should_plan_empty_param_values_for_prepared_execute_without_binds() {
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&[]).expect("empty plan"),
             BatchParamBindingPlan::Empty
-        );
+        ));
     }
 
     #[test]
     fn should_plan_homogeneous_integer_batch_for_inference_direct_path() {
         let params = vec![ParamValue::Integer(1), ParamValue::Integer(2)];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("integer inference plan"),
-            BatchParamBindingPlan::InferenceDirect
-        );
+            BatchParamBindingPlan::InferenceDirect(_)
+        ));
     }
 
     #[test]
     fn should_plan_mixed_integer_and_bigint_batch_for_inference_direct_path() {
         let params = vec![ParamValue::Integer(1), ParamValue::BigInt(2)];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("promoted inference plan"),
-            BatchParamBindingPlan::InferenceDirect
-        );
+            BatchParamBindingPlan::InferenceDirect(_)
+        ));
     }
 
     #[test]
     fn should_plan_non_null_standard_batch_without_inference() {
         let params = vec![ParamValue::String("a".to_string()), ParamValue::Integer(1)];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("standard plan"),
             BatchParamBindingPlan::PreparedStandard
-        );
+        ));
     }
 
     #[test]
@@ -96,46 +95,46 @@ mod tests {
             ParamValue::Integer(1),
             ParamValue::Null,
         ];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("null-aware plan"),
             BatchParamBindingPlan::PreparedNullAware
-        );
+        ));
     }
 
     #[test]
     fn should_describe_nullable_marker_in_integer_batch() {
         let params = vec![ParamValue::Integer(1), ParamValue::Null];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("nullable marker description"),
             BatchParamBindingPlan::PreparedNullAware
-        );
+        ));
     }
 
     #[test]
     fn should_plan_bigint_only_batch_for_inference_direct_path() {
         let params = vec![ParamValue::BigInt(1), ParamValue::BigInt(2)];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("bigint inference"),
-            BatchParamBindingPlan::InferenceDirect
-        );
+            BatchParamBindingPlan::InferenceDirect(_)
+        ));
     }
 
     #[test]
     fn should_plan_string_only_batch_for_inference_direct_path() {
         let params = vec![ParamValue::String("a".to_string())];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("string inference"),
-            BatchParamBindingPlan::InferenceDirect
-        );
+            BatchParamBindingPlan::InferenceDirect(_)
+        ));
     }
 
     #[test]
     fn should_plan_all_null_batch_for_prepared_null_aware_path() {
         let params = vec![ParamValue::Null, ParamValue::Null];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("all-null plan"),
             BatchParamBindingPlan::PreparedNullAware
-        );
+        ));
     }
 
     #[test]
@@ -157,19 +156,19 @@ mod tests {
     #[test]
     fn should_plan_single_null_param_for_prepared_null_aware_path() {
         let params = vec![ParamValue::Null];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("single null plan"),
             BatchParamBindingPlan::PreparedNullAware
-        );
+        ));
     }
 
     #[test]
     fn should_plan_mixed_string_and_integer_for_prepared_standard_path() {
         let params = vec![ParamValue::String("a".to_string()), ParamValue::Integer(1)];
-        assert_eq!(
+        assert!(matches!(
             plan_batch_param_binding(&params).expect("mixed standard plan"),
             BatchParamBindingPlan::PreparedStandard
-        );
+        ));
     }
 
     #[test]

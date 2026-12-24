@@ -5,6 +5,28 @@ import 'package:test/test.dart';
 
 void main() {
   group('library_loader', () {
+    test('should_resolve_only_sibling_lib_when_executable_is_in_bin', () {
+      final root = Directory.systemTemp.createTempSync('cli path ');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final exe = root.uri.resolve('bin/app').toFilePath();
+      final script = File(exe).uri;
+      expect(bundledOdbcEnginePath(exe, script), isNull);
+      final name = odbcEngineLibraryFileName();
+      final lib = File.fromUri(root.uri.resolve('lib/$name'))
+        ..createSync(recursive: true);
+      expect(bundledOdbcEnginePath(exe, script), lib.path);
+      final other = root.uri.resolve('other/app');
+      expect(bundledOdbcEnginePath(other.toFilePath(), other), isNull);
+      expect(bundledOdbcEnginePath(exe, root.uri.resolve('main.dart')), isNull);
+      expect(
+        bundledOdbcEnginePath(exe, root.uri.resolve('lib/libdartaotother.so')),
+        isNull,
+      );
+      expect(
+        bundledOdbcEnginePath(exe, root.uri.resolve('lib/libdartaotapp.so')),
+        Platform.isLinux ? lib.path : isNull,
+      );
+    });
     test('loadOdbcLibraryFromAssets returns null', () {
       expect(loadOdbcLibraryFromAssets(), isNull);
     });

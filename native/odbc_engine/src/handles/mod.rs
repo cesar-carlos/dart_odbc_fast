@@ -1,8 +1,9 @@
 mod cached_connection;
+#[cfg(target_os = "linux")]
+mod connection_locale;
 #[cfg(feature = "statement-handle-reuse")]
 mod owned_prepared;
 
-#[cfg(feature = "statement-handle-reuse")]
 pub(crate) use cached_connection::prepared_params_for_cache;
 pub use cached_connection::CachedConnection;
 
@@ -17,6 +18,18 @@ pub type SharedConnection = Arc<Mutex<CachedConnection>>;
 
 /// Max attempts when allocating connection ID to avoid collision after wrap-around.
 const MAX_CONN_ID_ALLOC_ATTEMPTS: u32 = 1000;
+
+pub(crate) fn connect_odbc(
+    env: &'static Environment,
+    connection_string: &str,
+    options: ConnectionOptions,
+) -> Result<Connection<'static>> {
+    // unixODBC selects its conversion encoding when allocating the HDBC.
+    #[cfg(target_os = "linux")]
+    let _locale = connection_locale::ThreadLocale::utf8()?;
+    env.connect_with_connection_string(connection_string, options)
+        .map_err(OdbcError::from)
+}
 
 pub struct HandleManager {
     env: Option<&'static Environment>,
@@ -74,7 +87,7 @@ impl HandleManager {
     ) -> Result<u32> {
         let env = self.env.ok_or(OdbcError::EnvironmentNotInitialized)?;
 
-        let connection = env.connect_with_connection_string(conn_str, opts)?;
+        let connection = connect_odbc(env, conn_str, opts)?;
 
         let mut conn_id = 0u32;
         for _ in 0..MAX_CONN_ID_ALLOC_ATTEMPTS {

@@ -112,8 +112,12 @@ fn decimal_payload(d: &str) -> Result<&str> {
     Ok(d)
 }
 
-/// Maps [BoundParam] to ODBC bind slots.
-pub(crate) fn bound_to_slots(bound: &[BoundParam]) -> Result<OutputAwareParams> {
+/// Maps [BoundParam] to ODBC bind slots, adjusting only input parameters.
+pub(crate) fn bound_to_slots_for_driver(
+    bound: &[BoundParam],
+    engine: impl FnOnce() -> Result<&'static str>,
+) -> Result<OutputAwareParams> {
+    let bind = crate::engine::dbms_info::driver_input_binder(engine);
     let mut slots = Vec::with_capacity(bound.len());
     for bp in bound {
         let slot = match (bp.direction, &bp.value) {
@@ -123,11 +127,13 @@ pub(crate) fn bound_to_slots(bound: &[BoundParam]) -> Result<OutputAwareParams> 
                      valid for ParamDirection::output",
                 ));
             }
-            (ParamDirection::Input, v) => ParamSlot::InAny(param_value_to_input_parameter(v)?),
+            (ParamDirection::Input, v) => {
+                ParamSlot::InAny(bind(param_value_to_input_parameter(v)?)?)
+            }
             (ParamDirection::Output, ParamValue::RefCursorOut)
             | (ParamDirection::InOut, ParamValue::RefCursorOut) => {
                 // The Oracle *directed* path uses `ref_cursor_oracle::filter_…` and never calls
-                // `bound_to_slots` with `RefCursorOut`. If you see this, it is a bug or a caller
+                // `bound_to_slots_for_driver` with `RefCursorOut`. If you see this, it is a bug or a caller
                 // bypassing `execute_oracle_ref_cursor_path`.
                 // See `doc/notes/REF_CURSOR_ORACLE_ROADMAP.md` (defensive; not the happy path).
                 return Err(validation_directed(
@@ -245,7 +251,7 @@ unsafe impl ParameterCollection for OutputAwareParams {
             match slot {
                 ParamSlot::InAny(t) => {
                     // SAFETY: `t` is a boxed `InputParameter` built from validated
-                    // `ParamValue` in `bound_to_slots`; `num` is a 1-based ODBC index.
+                    // `ParamValue` in `bound_to_slots_for_driver`; `num` is a 1-based ODBC index.
                     unsafe { stmt.bind_input_parameter(num, t) }.into_result(stmt)?;
                 }
                 ParamSlot::OutI32(n) => {
@@ -286,6 +292,38 @@ mod tests {
     use super::*;
     use crate::protocol::bound_param::ParamDirection;
     use crate::protocol::param_value::ParamValue;
+
+    fn bound_to_slots(bound: &[BoundParam]) -> Result<OutputAwareParams> {
+        bound_to_slots_for_driver(bound, || Ok(crate::engine::core::ENGINE_UNKNOWN))
+    }
+
+    #[test]
+    fn should_use_max_only_for_large_inputs_when_output_slots_are_interleaved() {
+        use odbc_api::DataType;
+        let mut lookups = 0;
+        let params = bound_to_slots_for_driver(
+            &[
+                bp(ParamDirection::Input, ParamValue::Binary(vec![1; 8001])),
+                bp(ParamDirection::Output, ParamValue::Integer(0)),
+                bp(ParamDirection::Input, ParamValue::String("ñ".repeat(4001))),
+            ],
+            || {
+                lookups += 1;
+                Ok(crate::engine::core::ENGINE_SQLSERVER)
+            },
+        )
+        .expect("mixed SQL Server bindings");
+        assert_eq!(lookups, 1);
+        let [ParamSlot::InAny(bytes), ParamSlot::OutI32(_), ParamSlot::InAny(text)] =
+            params.slots.as_slice()
+        else {
+            panic!("unexpected bind order");
+        };
+        assert_eq!(bytes.data_type(), DataType::Varbinary { length: None });
+        assert_eq!(text.data_type(), DataType::WVarchar { length: None });
+        assert_eq!(bytes.buffer_length(), 8001);
+        assert_eq!(text.buffer_length(), 8002);
+    }
 
     fn bp(dir: ParamDirection, v: ParamValue) -> BoundParam {
         BoundParam {

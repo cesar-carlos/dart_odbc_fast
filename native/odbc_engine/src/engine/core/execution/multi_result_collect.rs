@@ -1,5 +1,6 @@
 use super::param_binding::{plan_multi_input, MultiInputPlan};
 use super::ExecutionEngine;
+use crate::engine::dbms_info::bind_connection_inputs;
 use crate::error::{OdbcError, Result};
 use crate::protocol::{
     param_values_to_input_params, param_values_to_input_params_with_descriptions, MultiResultItem,
@@ -91,6 +92,7 @@ impl ExecutionEngine {
     ) -> Result<Vec<u8>> {
         let plan = plan_multi_input(params)?;
         if let MultiInputPlan::Inferred(parameters) = plan {
+            let parameters = bind_connection_inputs(conn, parameters)?;
             let mut prealloc = conn.preallocate().map_err(OdbcError::from)?;
             let mut writer = MultiResultWriter::new();
 
@@ -138,6 +140,7 @@ impl ExecutionEngine {
             }
             MultiInputPlan::PreparedStandard => param_values_to_input_params(params)?,
         };
+        let parameters = bind_connection_inputs(conn, parameters)?;
         let mut writer = MultiResultWriter::new();
 
         let had_initial_cursor = {

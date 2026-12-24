@@ -55,9 +55,6 @@ fn get_info_u16(conn: &Connection<'static>, info_type: u16) -> Option<u16> {
     (rc == SqlReturn::SUCCESS || rc == SqlReturn::SUCCESS_WITH_INFO).then_some(value)
 }
 
-#[cfg(not(windows))]
-use odbc_api::sys::SQLGetInfo as sql_get_info;
-#[cfg(windows)]
 use odbc_api::sys::SQLGetInfoW as sql_get_info;
 
 type SqlGetInfoU16 = unsafe extern "system" fn(

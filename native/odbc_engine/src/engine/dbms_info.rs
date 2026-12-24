@@ -15,7 +15,8 @@
 use crate::engine::core::DriverCapabilities;
 use crate::error::{OdbcError, Result};
 use crate::handles::{CachedConnection, SharedHandleManager};
-use odbc_api::Connection;
+use odbc_api::parameter::{InputParameter, WithDataType};
+use odbc_api::{Connection, DataType};
 use serde::Serialize;
 
 /// Snapshot of `SQLGetInfo` properties relevant to a Dart consumer.
@@ -59,6 +60,57 @@ pub fn detect_engine_id(conn: &Connection<'static>) -> Result<&'static str> {
         .database_management_system_name()
         .map_err(OdbcError::from)?;
     Ok(DriverCapabilities::canonical_engine_id(&dbms_name))
+}
+
+// SQL Server's inline limit is 8000 bytes (4000 UTF-16 units). SQLBindParameter
+// expects SQL_SS_LENGTH_UNLIMITED (ColumnSize = 0) above that limit. Override
+// only the SQL type, retaining the owned C buffer and its actual byte indicator.
+const SQL_SERVER_INLINE_BYTES: isize = 8000;
+
+fn sql_server_max_type(input: &dyn InputParameter) -> Option<DataType> {
+    if input.buffer_length() <= SQL_SERVER_INLINE_BYTES {
+        return None;
+    }
+    match input.data_type() {
+        DataType::Varbinary { .. } => Some(DataType::Varbinary { length: None }),
+        DataType::WLongVarchar { .. } => Some(DataType::WVarchar { length: None }),
+        _ => None,
+    }
+}
+
+/// Share one lazy driver lookup across positional, mixed-direction and batch
+/// inputs. Output buffers never pass through this adapter.
+pub(crate) fn driver_input_binder(
+    engine: impl FnOnce() -> Result<&'static str>,
+) -> impl Fn(Box<dyn InputParameter>) -> Result<Box<dyn InputParameter>> {
+    let engine = std::cell::LazyCell::new(engine);
+    move |input| {
+        let Some(sql_type) = sql_server_max_type(input.as_ref()) else {
+            return Ok(input);
+        };
+        if *engine.as_ref().map_err(Clone::clone)? == crate::engine::core::ENGINE_SQLSERVER {
+            Ok(Box::new(WithDataType::new(input, sql_type)) as Box<dyn InputParameter>)
+        } else {
+            Ok(input)
+        }
+    }
+}
+
+pub(crate) fn bind_driver_inputs(
+    inputs: Vec<Box<dyn InputParameter>>,
+    engine: impl FnOnce() -> Result<&'static str>,
+) -> Result<Vec<Box<dyn InputParameter>>> {
+    inputs
+        .into_iter()
+        .map(driver_input_binder(engine))
+        .collect()
+}
+
+pub(crate) fn bind_connection_inputs(
+    conn: &Connection<'static>,
+    inputs: Vec<Box<dyn InputParameter>>,
+) -> Result<Vec<Box<dyn InputParameter>>> {
+    bind_driver_inputs(inputs, || detect_engine_id(conn))
 }
 
 impl DbmsInfo {

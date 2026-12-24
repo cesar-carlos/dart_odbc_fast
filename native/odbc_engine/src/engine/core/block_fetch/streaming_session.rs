@@ -73,8 +73,7 @@ impl<C: Cursor> RowMajorBlockSession<C> {
     }
 
     pub(crate) fn into_cursor(self) -> Result<C> {
-        let (cursor, _buffer) = self.block_cursor.unbind().map_err(OdbcError::from)?;
-        Ok(cursor)
+        super::unbind_block_cursor(self.block_cursor)
     }
 }
 

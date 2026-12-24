@@ -6,7 +6,6 @@ use crate::error::{OdbcError, Result};
 use crate::handles::SharedHandleManager;
 use crate::pool::SharedPooledConnection;
 use odbc_api::handles::{AsStatementRef, SqlResult, Statement};
-#[cfg(not(feature = "statement-handle-reuse"))]
 use odbc_api::Connection;
 use odbc_api::{Cursor, CursorImpl, Prepared, ResultSetMetadata};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,56 +37,53 @@ const MULTI_STREAM_CHANNEL_DEPTH: usize = 2;
 ///
 /// Mirrors `ExecutionEngine::collect_multi_results` (see M1 fix in v3.2.0)
 /// but pushes each item through a callback instead of accumulating them.
-#[cfg(not(feature = "statement-handle-reuse"))]
 fn drive_multi_result_stream<F>(
-    conn: &Connection<'static>,
+    cached: &mut crate::handles::CachedConnection,
     sql: &str,
-    fetch_size: usize,
-    result_encoding: ResultEncoding,
+    job: &MultiStreamJob,
     on_item: &mut F,
-    cancel_requested: Option<Arc<AtomicBool>>,
-    buffer_pool: Option<&BatchBufferPool>,
-    param_bytes: Option<&[u8]>,
+    cancel: &AtomicBool,
+    pool: &BatchBufferPool,
 ) -> Result<()>
 where
     F: FnMut(Vec<u8>) -> Result<()>,
 {
-    let mut stmt = conn.prepare(sql).map_err(OdbcError::from)?;
-    drive_prepared_multi_result_stream(
-        &mut stmt,
-        fetch_size,
-        result_encoding,
-        on_item,
-        cancel_requested,
-        buffer_pool,
-        param_bytes,
-    )
+    #[cfg(feature = "statement-handle-reuse")]
+    {
+        cached.with_multi_prepared_mut(sql, |conn, stmt| {
+            drive_prepared_multi_result_stream(conn, stmt, job, on_item, cancel, pool)
+        })
+    }
+    #[cfg(not(feature = "statement-handle-reuse"))]
+    {
+        let conn = cached.checked_connection()?;
+        let mut stmt = conn.prepare(sql).map_err(OdbcError::from)?;
+        drive_prepared_multi_result_stream(conn, &mut stmt, job, on_item, cancel, pool)
+    }
 }
 
 fn drive_prepared_multi_result_stream<S, F>(
+    conn: &Connection<'static>,
     stmt: &mut Prepared<S>,
-    fetch_size: usize,
-    result_encoding: ResultEncoding,
+    job: &MultiStreamJob,
     on_item: &mut F,
-    cancel_requested: Option<Arc<AtomicBool>>,
-    buffer_pool: Option<&BatchBufferPool>,
-    param_bytes: Option<&[u8]>,
+    cancel: &AtomicBool,
+    pool: &BatchBufferPool,
 ) -> Result<()>
 where
     S: AsStatementRef,
     F: FnMut(Vec<u8>) -> Result<()>,
 {
-    let cancel_check = || {
-        cancel_requested
-            .as_ref()
-            .is_some_and(|c| c.load(Ordering::Relaxed))
-    };
+    let fetch_size = job.fetch_size;
+    let result_encoding = job.result_encoding;
+    let buffer_pool = Some(pool);
+    let cancel_check = || cancel.load(Ordering::Relaxed);
 
     // Encode the initial result inside a scope that bounds the cursor's
     // borrow on `stmt`. Same SQLCloseCursor avoidance pattern as
     // `ExecutionEngine::execute_multi_result_inner` (M1 fix in v3.2.0).
     let had_initial_cursor = {
-        let initial_cursor = execute_multi_stream_cursor(stmt, param_bytes)?;
+        let initial_cursor = execute_multi_stream_cursor(conn, stmt, job.param_bytes.as_deref())?;
         if let Some(cursor) = initial_cursor {
             if cancel_check() {
                 return Err(OdbcError::Cancelled);
@@ -189,13 +185,8 @@ where
     }
 }
 
-/// Drain `cursor` in fetch-sized batches, framing each encoded batch as a
-/// multi-result item. Returns the cursor so the caller can `into_stmt()` for
-/// `SQLMoreResults`.
-///
-/// FOR JSON coalescing is skipped here (same rationale as single-result
-/// batched streaming): chunks would be split across batches.
 fn execute_multi_stream_cursor<'a, S: AsStatementRef>(
+    conn: &Connection<'static>,
     stmt: &'a mut Prepared<S>,
     param_bytes: Option<&[u8]>,
 ) -> Result<Option<CursorImpl<odbc_api::handles::StatementRef<'a>>>> {
@@ -203,12 +194,7 @@ fn execute_multi_stream_cursor<'a, S: AsStatementRef>(
         return stmt.execute(()).map_err(OdbcError::from);
     };
     use crate::protocol::bound_param::{ParamDirection, ParamList};
-    use crate::protocol::{
-        deserialize_param_buffer, has_null_param, param_values_to_input_params,
-        param_values_to_input_params_with_descriptions,
-        param_values_to_input_params_with_inference,
-    };
-    let list = deserialize_param_buffer(bytes)?;
+    let list = crate::protocol::deserialize_param_buffer(bytes)?;
     let params = match list {
         ParamList::Legacy(params) => params,
         ParamList::Directed(bound) => {
@@ -223,25 +209,11 @@ fn execute_multi_stream_cursor<'a, S: AsStatementRef>(
             bound.into_iter().map(|item| item.value).collect()
         }
     };
-    if params.is_empty() {
-        return stmt.execute(()).map_err(OdbcError::from);
-    }
-    if has_null_param(&params) {
-        if let Some(parameters) = param_values_to_input_params_with_inference(&params)? {
-            return stmt.execute(parameters.as_slice()).map_err(OdbcError::from);
-        }
-        let descriptions = stmt
-            .parameter_descriptions()
-            .map_err(OdbcError::from)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(OdbcError::from)?;
-        let parameters = param_values_to_input_params_with_descriptions(&params, &descriptions)?;
-        return stmt.execute(parameters.as_slice()).map_err(OdbcError::from);
-    }
-    let parameters = param_values_to_input_params(&params)?;
-    stmt.execute(parameters.as_slice()).map_err(OdbcError::from)
+    super::execute_stream_cursor(conn, stmt, &params, false)
 }
 
+/// Drain the cursor in fetch-sized batches and return it for SQLMoreResults.
+/// FOR JSON coalescing is skipped because chunks can span batches.
 fn encode_cursor_batched<C, F>(
     cursor: C,
     fetch_size: usize,
@@ -551,14 +523,8 @@ fn spawn_multi_stream_worker(
     sql: String,
     job: MultiStreamJob,
 ) -> Result<EitherStream> {
-    let MultiStreamJob {
-        chunk_size,
-        fetch_size,
-        result_encoding,
-        is_async,
-        param_bytes,
-    } = job;
-    let chunk_size = chunk_size.max(1);
+    let chunk_size = job.chunk_size.max(1);
+    let is_async = job.is_async;
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(MULTI_STREAM_CHANNEL_DEPTH);
     let cancel_requested = Arc::new(AtomicBool::new(false));
     let buffer_pool = Arc::new(BatchBufferPool::default());
@@ -578,7 +544,6 @@ fn spawn_multi_stream_worker(
         let cancel = Arc::clone(&cancel_requested);
         let worker_pool = Arc::clone(&buffer_pool);
         move || {
-            #[allow(unused_mut)]
             let Ok(mut conn_guard) = conn_arc.lock() else {
                 let _ = tx.send(BatchedMessage::Error(
                     "Failed to lock connection".to_string(),
@@ -589,31 +554,14 @@ fn spawn_multi_stream_worker(
                 tx.send(BatchedMessage::Batch(framed))
                     .map_err(|e| OdbcError::InternalError(e.to_string()))
             };
-            #[cfg(feature = "statement-handle-reuse")]
-            let result = conn_guard.with_multi_prepared_mut(&sql, |stmt| {
-                drive_prepared_multi_result_stream(
-                    stmt,
-                    fetch_size,
-                    result_encoding,
-                    &mut on_item,
-                    Some(cancel),
-                    Some(worker_pool.as_ref()),
-                    param_bytes.as_deref(),
-                )
-            });
-            #[cfg(not(feature = "statement-handle-reuse"))]
-            let result = conn_guard.checked_connection().and_then(|conn| {
-                drive_multi_result_stream(
-                    conn,
-                    &sql,
-                    fetch_size,
-                    result_encoding,
-                    &mut on_item,
-                    Some(cancel),
-                    Some(worker_pool.as_ref()),
-                    param_bytes.as_deref(),
-                )
-            });
+            let result = drive_multi_result_stream(
+                &mut conn_guard,
+                &sql,
+                &job,
+                &mut on_item,
+                &cancel,
+                &worker_pool,
+            );
             match result {
                 Ok(()) => {
                     if tx.send(BatchedMessage::Done).is_err() {
@@ -650,14 +598,8 @@ fn spawn_multi_stream_worker_pooled(
     on_complete: Option<Box<dyn FnOnce() + Send + 'static>>,
     job: MultiStreamJob,
 ) -> Result<EitherStream> {
-    let MultiStreamJob {
-        chunk_size,
-        fetch_size,
-        result_encoding,
-        is_async,
-        param_bytes,
-    } = job;
-    let chunk_size = chunk_size.max(1);
+    let chunk_size = job.chunk_size.max(1);
+    let is_async = job.is_async;
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(MULTI_STREAM_CHANNEL_DEPTH);
     let cancel_requested = Arc::new(AtomicBool::new(false));
     let buffer_pool = Arc::new(BatchBufferPool::default());
@@ -667,7 +609,6 @@ fn spawn_multi_stream_worker_pooled(
         let worker_pool = Arc::clone(&buffer_pool);
         move || {
             let _completion = WorkerCompletion::new(on_complete);
-            #[allow(unused_mut)]
             let Ok(mut conn_guard) = pooled.lock() else {
                 let _ = tx.send(BatchedMessage::Error(
                     "Failed to lock pooled connection".to_string(),
@@ -678,33 +619,14 @@ fn spawn_multi_stream_worker_pooled(
                 tx.send(BatchedMessage::Batch(framed))
                     .map_err(|e| OdbcError::InternalError(e.to_string()))
             };
-            #[cfg(feature = "statement-handle-reuse")]
-            let result = conn_guard
-                .cached_mut()
-                .with_multi_prepared_mut(&sql, |stmt| {
-                    drive_prepared_multi_result_stream(
-                        stmt,
-                        fetch_size,
-                        result_encoding,
-                        &mut on_item,
-                        Some(cancel),
-                        Some(worker_pool.as_ref()),
-                        param_bytes.as_deref(),
-                    )
-                });
-            #[cfg(not(feature = "statement-handle-reuse"))]
-            let result = conn_guard.checked_connection().and_then(|conn| {
-                drive_multi_result_stream(
-                    conn,
-                    &sql,
-                    fetch_size,
-                    result_encoding,
-                    &mut on_item,
-                    Some(cancel),
-                    Some(worker_pool.as_ref()),
-                    param_bytes.as_deref(),
-                )
-            });
+            let result = drive_multi_result_stream(
+                conn_guard.cached_mut(),
+                &sql,
+                &job,
+                &mut on_item,
+                &cancel,
+                &worker_pool,
+            );
             match result {
                 Ok(()) => {
                     if tx.send(BatchedMessage::Done).is_err() {

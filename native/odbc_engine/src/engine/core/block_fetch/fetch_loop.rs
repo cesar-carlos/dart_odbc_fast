@@ -75,8 +75,7 @@ where
         append_batch_to_row_buffer(batch, column_types, row_buffer)?;
     }
 
-    let (cursor, _buffer) = block_cursor.unbind().map_err(OdbcError::from)?;
-    Ok(cursor)
+    super::unbind_block_cursor(block_cursor)
 }
 
 #[cfg(test)]

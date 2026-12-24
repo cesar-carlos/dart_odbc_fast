@@ -5,8 +5,7 @@ mod planning;
 use super::pipeline::QueryPipeline;
 use crate::error::{OdbcError, Result};
 use crate::protocol::{
-    param_values_to_input_params, param_values_to_input_params_with_descriptions,
-    param_values_to_input_params_with_inference, ParamValue,
+    param_values_to_input_params, param_values_to_input_params_with_descriptions, ParamValue,
 };
 use inference::batch_param_to_param_value;
 use odbc_api::handles::ParameterDescription;
@@ -100,22 +99,19 @@ impl BatchExecutor {
         let chunk_limit = batch_param_set_chunk_count(param_sets.len(), batch_size);
         let mut stmt = conn.prepare(sql).map_err(OdbcError::from)?;
         let mut parameter_descriptions: Option<Vec<ParameterDescription>> = None;
+        let bind = crate::engine::dbms_info::driver_input_binder(|| {
+            crate::engine::dbms_info::detect_engine_id(conn)
+        });
 
         for params_chunk in param_sets.chunks(batch_size).take(chunk_limit) {
             for param_set in params_chunk {
                 let param_values: Vec<ParamValue> =
                     param_set.iter().map(batch_param_to_param_value).collect();
 
-                match plan_batch_param_binding(&param_values)? {
-                    BatchParamBindingPlan::InferenceDirect => {
+                let parameters = match plan_batch_param_binding(&param_values)? {
+                    BatchParamBindingPlan::InferenceDirect(parameters) => {
                         let parameters =
-                            param_values_to_input_params_with_inference(&param_values)?
-                                .ok_or_else(|| {
-                                    OdbcError::InternalError(
-                                    "plan_batch_param_binding promised inference but binding failed"
-                                        .to_string(),
-                                )
-                                })?;
+                            parameters.into_iter().map(&bind).collect::<Result<_>>()?;
                         let encoded = self.execute_direct_param_set(conn, sql, parameters)?;
                         results.push(encoded);
                         continue;
@@ -123,6 +119,7 @@ impl BatchExecutor {
                     BatchParamBindingPlan::Empty => {
                         let encoded = self.execute_prepared_and_encode(&mut stmt, ())?;
                         results.push(encoded);
+                        continue;
                     }
                     BatchParamBindingPlan::PreparedNullAware => {
                         let descriptions = match parameter_descriptions.as_ref() {
@@ -136,21 +133,17 @@ impl BatchExecutor {
                                 parameter_descriptions.insert(collected)
                             }
                         };
-                        let parameters = param_values_to_input_params_with_descriptions(
-                            &param_values,
-                            descriptions,
-                        )?;
-                        let encoded =
-                            self.execute_prepared_and_encode(&mut stmt, parameters.as_slice())?;
-                        results.push(encoded);
+                        param_values_to_input_params_with_descriptions(&param_values, descriptions)?
                     }
                     BatchParamBindingPlan::PreparedStandard => {
-                        let parameters = param_values_to_input_params(&param_values)?;
-                        let encoded =
-                            self.execute_prepared_and_encode(&mut stmt, parameters.as_slice())?;
-                        results.push(encoded);
+                        param_values_to_input_params(&param_values)?
                     }
-                }
+                };
+                let parameters = parameters
+                    .into_iter()
+                    .map(&bind)
+                    .collect::<Result<Vec<_>>>()?;
+                results.push(self.execute_prepared_and_encode(&mut stmt, parameters.as_slice())?);
             }
         }
 

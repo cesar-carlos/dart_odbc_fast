@@ -7,12 +7,65 @@
 //! Full LRU reuse is blocked by lifetime constraints (see cached_connection.rs);
 //! this test validates the infrastructure.
 
-use odbc_engine::engine::{execute_query_with_cached_connection, OdbcConnection, OdbcEnvironment};
+use odbc_engine::engine::{
+    execute_query_with_cached_connection, BatchExecutor, BatchParam, OdbcConnection,
+    OdbcEnvironment,
+};
 use odbc_engine::protocol::BinaryProtocolDecoder;
 
 mod helpers;
 use helpers::e2e::{should_run_slow_e2e_tests, should_run_sqlserver_e2e_tests};
 use helpers::env::get_sqlserver_test_dsn;
+
+#[test]
+fn should_preserve_large_sql_server_text_when_executing_parameter_batches() {
+    let dsn = helpers::env::get_test_dsn().filter(|_| should_run_sqlserver_e2e_tests());
+    let Some(dsn) = dsn else {
+        assert_ne!(
+            std::env::var("ODBC_REQUIRED_TEST_DB").as_deref(),
+            Ok("sqlServer"),
+            "SQL Server regression requires an enabled test DSN"
+        );
+        eprintln!("Skipping batch input checks without an enabled SQL Server test DSN");
+        return;
+    };
+    let env = OdbcEnvironment::new();
+    env.init().expect("init");
+    let conn = OdbcConnection::connect(env.get_handles(), &dsn).expect("connect");
+    let shared = conn
+        .get_handles()
+        .lock()
+        .expect("lock handles")
+        .get_connection(conn.get_connection_id())
+        .expect("get connection");
+    let guard = shared.lock().expect("lock connection");
+    let batch = BatchExecutor::new(4, 2);
+    let text = "ñ".repeat(4001);
+    for (sql, params) in [
+        ("SELECT CAST(? AS NVARCHAR(MAX))", vec![]),
+        (
+            "SELECT CAST(? AS NVARCHAR(MAX)), CAST(? AS INT)",
+            vec![BatchParam::Integer(1)],
+        ),
+        (
+            "SELECT CAST(? AS NVARCHAR(MAX)), CAST(? AS INT), CAST(? AS INT)",
+            vec![BatchParam::Integer(1), BatchParam::Null],
+        ),
+    ] {
+        let mut inputs = vec![BatchParam::String(text.clone())];
+        inputs.extend(params);
+        let frames = batch
+            .execute_batch_optimized(guard.connection(), sql, vec![inputs])
+            .expect("execute batch with MAX input");
+        assert_eq!(frames.len(), 1);
+        let result = BinaryProtocolDecoder::parse(&frames[0]).expect("decode batch");
+        assert_eq!(result.row_count, 1);
+        assert_eq!(result.rows[0][0].as_deref(), Some(text.as_bytes()));
+    }
+    drop(guard);
+    drop(shared);
+    conn.disconnect().expect("disconnect");
+}
 
 #[test]
 fn test_statement_reuse_infrastructure() {

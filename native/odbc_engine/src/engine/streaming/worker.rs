@@ -238,41 +238,9 @@ impl StreamingExecutor {
     where
         F: FnMut(Vec<u8>) -> Result<()>,
     {
-        use crate::protocol::{
-            has_null_param, param_values_to_input_params,
-            param_values_to_input_params_with_descriptions,
-            param_values_to_input_params_with_inference,
-        };
-
         let batch_size = fetch_size.max(1);
         let mut stmt = conn.prepare(sql).map_err(OdbcError::from)?;
-        let cursor = if params.is_empty() {
-            stmt.execute(()).map_err(OdbcError::from)?
-        } else if has_null_param(params) {
-            let inferred = if inference_unavailable {
-                None
-            } else {
-                param_values_to_input_params_with_inference(params)?
-            };
-            if let Some(parameters) = inferred {
-                stmt.execute(parameters.as_slice())
-                    .map_err(OdbcError::from)?
-            } else {
-                let descriptions = stmt
-                    .parameter_descriptions()
-                    .map_err(OdbcError::from)?
-                    .collect::<std::result::Result<Vec<_>, _>>()
-                    .map_err(OdbcError::from)?;
-                let parameters =
-                    param_values_to_input_params_with_descriptions(params, &descriptions)?;
-                stmt.execute(parameters.as_slice())
-                    .map_err(OdbcError::from)?
-            }
-        } else {
-            let parameters = param_values_to_input_params(params)?;
-            stmt.execute(parameters.as_slice())
-                .map_err(OdbcError::from)?
-        };
+        let cursor = super::execute_stream_cursor(conn, &mut stmt, params, inference_unavailable)?;
 
         let cursor = match cursor {
             Some(c) => c,
@@ -319,6 +287,9 @@ impl StreamingExecutor {
         {
             let prepared_params = crate::handles::prepared_params_for_cache(params)?;
             if let Some(parameters) = prepared_params {
+                let parameters = crate::engine::dbms_info::bind_driver_inputs(parameters, || {
+                    cached.engine_id()
+                })?;
                 let batch_size = fetch_size.max(1);
                 let cancel_check = || {
                     cancel_requested

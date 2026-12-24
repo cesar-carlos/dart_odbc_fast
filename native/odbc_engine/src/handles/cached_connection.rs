@@ -358,16 +358,13 @@ impl CachedConnection {
         writer: &mut W,
     ) -> Result<()> {
         self.ensure_usable()?;
-        #[cfg(feature = "statement-handle-reuse")]
-        {
-            self.execute_query_with_params_reuse_into(sql, params, encoding, fetch_size, writer)
-        }
-
-        #[cfg(not(feature = "statement-handle-reuse"))]
-        {
-            let mut stmt = self.conn.prepare(sql).map_err(OdbcError::from)?;
-            execute_stmt_with_params_into_writer(&mut stmt, params, encoding, fetch_size, writer)
-        }
+        let inputs = prepared_params_for_cache(params)?.ok_or_else(|| {
+            OdbcError::InternalError(
+                "NULL params reached prepared cache without inferable type".to_string(),
+            )
+        })?;
+        let inputs = crate::engine::dbms_info::bind_driver_inputs(inputs, || self.engine_id())?;
+        self.execute_with_prepared_params_into(sql, &inputs, encoding, fetch_size, writer)
     }
 
     /// Execute from a raw FFI parameter buffer when the legacy plan is
@@ -406,7 +403,9 @@ impl CachedConnection {
             if params.is_empty() {
                 return self.execute_with_encoding_into(sql, encoding, fetch_size, writer);
             }
-            if let Some(prepared_params) = prepared_params_for_cache(params)? {
+            if let Some(inputs) = prepared_params_for_cache(params)? {
+                let prepared_params =
+                    crate::engine::dbms_info::bind_driver_inputs(inputs, || self.engine_id())?;
                 return self.execute_with_prepared_params_into(
                     sql,
                     &prepared_params,
@@ -487,49 +486,6 @@ impl CachedConnection {
         Ok(())
     }
 
-    #[cfg(feature = "statement-handle-reuse")]
-    fn execute_query_with_params_reuse_into<W: Write>(
-        &mut self,
-        sql: &str,
-        params: &[ParamValue],
-        encoding: ResultEncoding,
-        fetch_size: Option<u32>,
-        writer: &mut W,
-    ) -> Result<()> {
-        if let Some(cached) = self.stmt_cache.get_mut(sql) {
-            self.cache_hits.fetch_add(1, Ordering::Relaxed);
-            // Re-bind every execute: parameter values typically change
-            // between calls even when the SQL is identical, and ODBC
-            // allows re-binding on a cached prepared statement.
-            return cached.with_mut(|stmt| {
-                execute_stmt_with_params_into_writer(stmt, params, encoding, fetch_size, writer)
-            });
-        }
-
-        self.cache_misses.fetch_add(1, Ordering::Relaxed);
-
-        let prepared = self.conn.prepare(sql).map_err(OdbcError::from)?;
-
-        let capacity = self.stmt_cache.cap().get();
-        let should_count_eviction = self.stmt_cache.len() >= capacity;
-
-        // SAFETY: see [`OwnedPreparedStatement::from_borrowed`] and the
-        // `execute_query_with_reuse` SAFETY note above — same invariant
-        // (cache drops before connection, single point of unsafe).
-        let mut owned = unsafe { OwnedPreparedStatement::from_borrowed(prepared) };
-        owned.with_mut(|stmt| {
-            execute_stmt_with_params_into_writer(stmt, params, encoding, fetch_size, writer)
-        })?;
-
-        self.stmt_cache.put(sql.to_string(), owned);
-
-        if should_count_eviction {
-            self.cache_evictions.fetch_add(1, Ordering::Relaxed);
-        }
-
-        Ok(())
-    }
-
     /// True when params can rebind on a cached prepared handle (no NULLs, or
     /// NULLs with an inferable sibling non-null type).
     pub fn can_reuse_prepared_for_params(&self, params: &[ParamValue]) -> bool {
@@ -553,10 +509,21 @@ impl CachedConnection {
     where
         F: FnOnce(&mut Prepared<odbc_api::handles::StatementImpl<'static>>) -> Result<R>,
     {
+        self.with_prepared_connection(sql, |_, stmt| f(stmt))
+    }
+
+    #[cfg(feature = "statement-handle-reuse")]
+    fn with_prepared_connection<R, F>(&mut self, sql: &str, f: F) -> Result<R>
+    where
+        F: FnOnce(
+            &Connection<'static>,
+            &mut Prepared<odbc_api::handles::StatementImpl<'static>>,
+        ) -> Result<R>,
+    {
         self.ensure_usable()?;
         if let Some(cached) = self.stmt_cache.get_mut(sql) {
             self.cache_hits.fetch_add(1, Ordering::Relaxed);
-            return cached.with_mut(f);
+            return cached.with_mut(|stmt| f(&self.conn, stmt));
         }
 
         self.cache_misses.fetch_add(1, Ordering::Relaxed);
@@ -565,7 +532,7 @@ impl CachedConnection {
         let should_count_eviction = self.stmt_cache.len() >= capacity;
         // SAFETY: see [`OwnedPreparedStatement::from_borrowed`].
         let mut owned = unsafe { OwnedPreparedStatement::from_borrowed(prepared) };
-        let result = owned.with_mut(f)?;
+        let result = owned.with_mut(|stmt| f(&self.conn, stmt))?;
         self.stmt_cache.put(sql.to_string(), owned);
         if should_count_eviction {
             self.cache_evictions.fetch_add(1, Ordering::Relaxed);
@@ -579,9 +546,12 @@ impl CachedConnection {
     #[cfg(feature = "statement-handle-reuse")]
     pub(crate) fn with_multi_prepared_mut<R, F>(&mut self, sql: &str, f: F) -> Result<R>
     where
-        F: FnOnce(&mut Prepared<odbc_api::handles::StatementImpl<'static>>) -> Result<R>,
+        F: FnOnce(
+            &Connection<'static>,
+            &mut Prepared<odbc_api::handles::StatementImpl<'static>>,
+        ) -> Result<R>,
     {
-        let result = self.with_prepared_mut(sql, f);
+        let result = self.with_prepared_connection(sql, f);
         if result.is_err() {
             self.invalidate_prepared(sql);
         }
@@ -679,30 +649,6 @@ where
 {
     let cursor = stmt.execute(()).map_err(OdbcError::from)?;
     encode_optional_cursor_with_encoding_into(cursor, encoding, None, fetch_size, writer)
-}
-
-fn execute_stmt_with_params_into_writer<S, W: Write>(
-    stmt: &mut Prepared<S>,
-    params: &[ParamValue],
-    encoding: ResultEncoding,
-    fetch_size: Option<u32>,
-    writer: &mut W,
-) -> Result<()>
-where
-    S: odbc_api::handles::AsStatementRef,
-{
-    let parameters = if has_null_param(params) {
-        // Inference-only path: sibling non-null values fix the C type so
-        // `SQL_NULL_DATA` rebinds stay safe without re-describe.
-        param_values_to_input_params_with_inference(params)?.ok_or_else(|| {
-            OdbcError::InternalError(
-                "NULL params reached prepared cache without inferable type".to_string(),
-            )
-        })?
-    } else {
-        param_values_to_input_params(params)?
-    };
-    execute_prepared_params_into(stmt, &parameters, encoding, fetch_size, writer)
 }
 
 fn execute_prepared_params_into<S, W: Write>(

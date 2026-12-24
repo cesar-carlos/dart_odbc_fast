@@ -4,6 +4,7 @@ library;
 import 'package:odbc_fast/domain/entities/driver_capabilities.dart';
 import 'package:odbc_fast/domain/entities/odbc_metrics.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart';
+import 'package:odbc_fast/infrastructure/native/errors/structured_error.dart';
 import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/native/odbc_backend.dart';
 import 'package:odbc_fast/infrastructure/repositories/repository_state.dart';
@@ -22,6 +23,7 @@ class _FakeNativeForAdmin extends NativeOdbcConnection {
   String? metadataCacheStatsJson;
   String? detectDriverResult;
   String lastError = '';
+  StructuredError? structuredError;
   bool setAuditEnabledResult = true;
   bool clearAuditEventsResult = true;
   bool metadataCacheEnableResult = true;
@@ -77,6 +79,10 @@ class _FakeNativeForAdmin extends NativeOdbcConnection {
 
   @override
   String getError() => lastError;
+
+  // Keep diagnostics local even when other test isolates use the real DLL.
+  @override
+  StructuredError? getStructuredError() => structuredError;
 }
 
 void main() {
@@ -232,6 +238,21 @@ void main() {
         (result.exceptionOrNull()! as QueryError).message,
         contains('Invalid connection DBMS info JSON'),
       );
+    });
+
+    test('should_prefer_structured_error_when_capabilities_fail', () async {
+      native
+        ..lastError = 'Unrelated error'
+        ..structuredError = StructuredError(
+          sqlState: 'HYC00'.codeUnits,
+          nativeCode: 42,
+          message: 'Optional feature unsupported',
+        );
+      final result = await runner.getDriverCapabilities('DSN=Fake');
+      final error = result.exceptionOrNull()! as UnsupportedFeatureError;
+      expect(error.message, 'Optional feature unsupported');
+      expect(error.sqlState, 'HYC00');
+      expect(error.nativeCode, 42);
     });
 
     test('should_use_fallback_when_capabilities_payload_is_empty', () async {

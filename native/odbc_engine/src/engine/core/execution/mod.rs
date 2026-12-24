@@ -3,6 +3,7 @@ mod param_binding;
 pub(crate) mod result_encoding;
 
 use super::prepared_cache::PreparedStatementCache;
+use crate::engine::dbms_info::bind_connection_inputs;
 use crate::engine::sqlserver_json::coalesce_for_json_rows;
 use crate::error::{OdbcError, Result};
 use crate::handles::CachedConnection;
@@ -279,7 +280,7 @@ impl ExecutionEngine {
     ) -> Result<Vec<u8>> {
         use std::time::Instant;
 
-        use super::output_aware_params::bound_to_slots;
+        use super::output_aware_params::bound_to_slots_for_driver;
         let start_time = Instant::now();
         let _span = self.log_query_start(sql);
 
@@ -291,7 +292,9 @@ impl ExecutionEngine {
                 return self.execute_oracle_ref_cursor_path(conn, sql, bound, timeout_sec);
             }
 
-            let mut odbc_params = bound_to_slots(bound)?;
+            let mut odbc_params = bound_to_slots_for_driver(bound, || {
+                crate::engine::dbms_info::detect_engine_id(conn)
+            })?;
             // SQL Server (and other drivers) may only populate `OUTPUT` bind buffers after every
             // sp batch result set has been advanced with `SQLMoreResults`, mirroring
             // `execute_multi_result_inner` and `execute_oracle_ref_cursor_path` (which both call
@@ -425,6 +428,7 @@ impl ExecutionEngine {
                 )
             }
             QueryInputPlan::Inferred(parameters) => {
+                let parameters = bind_connection_inputs(conn, parameters)?;
                 let cursor = conn
                     .execute(sql, parameters.as_slice(), timeout_sec)
                     .map_err(OdbcError::from)?;
@@ -448,6 +452,7 @@ impl ExecutionEngine {
                     .map_err(OdbcError::from)?;
                 let parameters =
                     param_values_to_input_params_with_descriptions(params, &descriptions)?;
+                let parameters = bind_connection_inputs(conn, parameters)?;
                 let cursor = stmt
                     .execute(parameters.as_slice())
                     .map_err(OdbcError::from)?;
@@ -460,6 +465,7 @@ impl ExecutionEngine {
             }
             QueryInputPlan::PreparedStandard => {
                 let parameters = param_values_to_input_params(params)?;
+                let parameters = bind_connection_inputs(conn, parameters)?;
                 let cursor = conn
                     .execute(sql, parameters.as_slice(), timeout_sec)
                     .map_err(OdbcError::from)?;
@@ -554,7 +560,7 @@ impl ExecutionEngine {
         bound: &[BoundParam],
         timeout_sec: Option<usize>,
     ) -> Result<Vec<u8>> {
-        use super::output_aware_params::bound_to_slots;
+        use super::output_aware_params::bound_to_slots_for_driver;
         use super::ref_cursor_oracle::{
             filter_non_ref_cursor_params, strip_ref_cursor_placeholders,
         };
@@ -565,7 +571,7 @@ impl ExecutionEngine {
             .count();
         let stripped = strip_ref_cursor_placeholders(sql, bound)?;
         let filtered = filter_non_ref_cursor_params(bound);
-        let mut odbc_params = bound_to_slots(&filtered)?;
+        let mut odbc_params = bound_to_slots_for_driver(&filtered, || Ok(super::ENGINE_ORACLE))?;
 
         let mut prep = conn.prepare(&stripped).map_err(OdbcError::from)?;
         if let Some(s) = timeout_sec {

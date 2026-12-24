@@ -110,7 +110,13 @@ jobs:
           test/application
           test/domain
           test/infrastructure
+          test/hook
           test/helpers/database_detection_test.dart
+
+      - name: Test deployed CLI on Linux
+        env:
+          ODBC_TEST_CLI_BUNDLE: "1"
+        run: dart test test/integration/cli_bundle_test.dart -r expanded
 
       - name: Run docs and opt-in example smoke tests
         run: dart test test/documentation test/example
@@ -132,6 +138,116 @@ jobs:
           test/domain
           test/infrastructure
           test/helpers/database_detection_test.dart
+
+  windows-native:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ODBC_TEST_CLI_BUNDLE: "1"
+      ODBC_FAST_SKIP_DOWNLOAD: "true"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dart-lang/setup-dart@v1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+      - run: cargo build --release --locked --manifest-path native/Cargo.toml
+      - run: cargo test --locked --manifest-path native/Cargo.toml -p odbc_engine --lib protocol::param_value
+      - run: dart pub get
+      - run: >
+          dart test -r expanded test/hook
+          test/infrastructure/native/bindings/library_loader_test.dart
+          test/infrastructure/native/protocol/param_value_test.dart
+          test/integration/cli_bundle_test.dart
+
+  sql-server-inputs:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [17, 18]
+    env:
+      LANG: C.UTF-8
+      ENABLE_E2E_TESTS: "1"
+      ODBC_FAST_SKIP_DOWNLOAD: "true"
+      ODBC_FAST_PREFER_LOCAL_BUILD: "true"
+      DRIVER: "${{ matrix.driver }}"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dart-lang/setup-dart@v1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+      - name: Install the requested Microsoft driver and SQLite control
+        run: |
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb -o "$RUNNER_TEMP/ms.deb"
+          sudo dpkg --force-confnew -i "$RUNNER_TEMP/ms.deb"
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y unixodbc unixodbc-dev libsqliteodbc libclang-dev "msodbcsql$DRIVER"
+          odbcinst -q -d -n "ODBC Driver $DRIVER for SQL Server"
+          dpkg-query -W unixodbc "msodbcsql$DRIVER"
+          dart --version
+          locale
+          dart pub get
+      - name: Test MAX inputs and Unicode with and without prepared handle reuse
+        shell: bash
+        run: |
+          set -euo pipefail
+          MSSQL_SA_PASSWORD="Test!$(openssl rand -hex 18)9"
+          export MSSQL_SA_PASSWORD
+          echo "::add-mask::$MSSQL_SA_PASSWORD"
+          server=$(docker run -d --rm -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e MSSQL_PID=Developer \
+            -e MSSQL_COLLATION=SQL_Latin1_General_CP1_CI_AS -p 127.0.0.1:1433:1433 \
+            mcr.microsoft.com/mssql/server:2022-latest)
+          trap 'docker stop "$server"' EXIT
+          sqlcmd() {
+            docker exec -e SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" "$server" \
+              /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -l 3 -Q "$1"
+          }
+          for _ in {1..40}; do
+            if sqlcmd 'SELECT @@VERSION' 2>/dev/null; then break; fi
+            sleep 2
+          done
+          sqlcmd 'CREATE DATABASE OdbcRegression COLLATE SQL_Latin1_General_CP1_CI_AS'
+          check_pass_count() {
+            jq -se --argjson expected "$2" \
+              '[.[] | select(.type == "testDone" and .result == "success" and (.hidden | not) and (.skipped | not))] | length == $expected' "$1"
+          }
+          export ODBC_FAST_NATIVE_LIBRARY="$PWD/native/target/release/libodbc_engine.so"
+          for reuse in on off; do
+            flags=()
+            if [[ "$reuse" == off ]]; then
+              flags=(--no-default-features --features "observability,block-cursor-fetch")
+            fi
+            cargo build --manifest-path native/Cargo.toml --release --locked -p odbc_engine "${flags[@]}"
+            echo "statement-handle-reuse=$reuse"
+            sha256sum "$ODBC_FAST_NATIVE_LIBRARY"
+            for symbol in SQLExecDirectW SQLPrepareW; do
+              nm -D "$ODBC_FAST_NATIVE_LIBRARY" | grep -w "$symbol"
+            done
+            (
+              export ODBC_REQUIRED_TEST_DB=sqlServer
+              export ODBC_TEST_DSN="Driver={ODBC Driver $DRIVER for SQL Server};Server=127.0.0.1,1433;Database=OdbcRegression;UID=sa;PWD=$MSSQL_SA_PASSWORD;Encrypt=yes;TrustServerCertificate=yes;"
+              cargo test --manifest-path native/Cargo.toml --locked -p odbc_engine "${flags[@]}" \
+                --features test-helpers --test e2e_statement_reuse_test \
+                should_preserve_large_sql_server_text_when_executing_parameter_batches -- --exact \
+                | tee "$RUNNER_TEMP/batch-$reuse.log"
+              grep -F 'test result: ok. 1 passed' "$RUNNER_TEMP/batch-$reuse.log"
+              dart test -r expanded -j 1 --file-reporter="json:$RUNNER_TEMP/results-$reuse.json" \
+                test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart
+              check_pass_count "$RUNNER_TEMP/results-$reuse.json" 11
+            )
+            ODBC_REQUIRED_TEST_DB=sqlite ODBC_TEST_DSN="Driver={SQLite3};Database=:memory:;" \
+              dart test -r expanded --file-reporter="json:$RUNNER_TEMP/sqlite-$reuse.json" test/e2e/sqlite_unicode_sql_test.dart
+            check_pass_count "$RUNNER_TEMP/sqlite-$reuse.json" 1
+          done
 
   loom:
     # Optional, non-blocking loom exploration of the FFI state lock

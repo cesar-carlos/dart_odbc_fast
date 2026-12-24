@@ -13,6 +13,37 @@ Dart tests live under `test/` and mirror the production path. Native tests follo
 
 ---
 
+## Issue 22 regressions
+
+Build the engine from the checkout with
+`cargo build --release --locked --manifest-path native/Cargo.toml`.
+Run `dart pub get` before the offline CLI consumer test. Unset
+`ODBC_FAST_NATIVE_LIBRARY` and set `ODBC_TEST_CLI_BUNDLE=1` for the
+following checks on Windows and Linux.
+
+```sh
+dart test test/hook test/infrastructure/native/bindings/library_loader_test.dart
+dart test test/integration/cli_bundle_test.dart -r expanded
+dart test test/infrastructure/native/protocol/param_value_test.dart
+```
+
+For the eleven Dart cases and the native batch test on SQL Server set `ENABLE_E2E_TESTS=1`,
+`ODBC_REQUIRED_TEST_DB=sqlServer`, a private `ODBC_TEST_DSN` identifying
+the disposable test database and `ODBC_FAST_NATIVE_LIBRARY` pointing to the
+fresh release file. Run on Linux once per driver (17 and 18) and repeat
+with `--no-default-features --features observability,block-cursor-fetch`
+on both the Cargo build and the Cargo test command before `--test`.
+A skipped case is a validation gap.
+
+```sh
+dart test -j 1 -r expanded test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart
+cargo test --manifest-path native/Cargo.toml --locked -p odbc_engine --features test-helpers --test e2e_statement_reuse_test should_preserve_large_sql_server_text_when_executing_parameter_batches -- --exact
+```
+
+For the Linux control run both builds with `ODBC_REQUIRED_TEST_DB=sqlite` and an in-memory
+SQLite3 ODBC DSN and run `dart test test/e2e/sqlite_unicode_sql_test.dart`.
+See [the evidence table](Features/PLANO_ISSUE_22.md) for tested versions and results.
+
 ## Test scopes
 
 ### Dart

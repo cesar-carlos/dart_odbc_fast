@@ -15,6 +15,17 @@ import 'package:test/test.dart';
 /// - Unsupported types → ArgumentError (no silent toString() fallback)
 /// - Fast path for pre-typed `List<ParamValue>`
 void main() {
+  test('should_preserve_wire_bytes_when_large_text_is_typed', () {
+    for (final text in ['x' * 7999, 'x' * 8000, 'x' * 8001, '\u00f1' * 4001]) {
+      final typed =
+          paramValuesFromObjects([typedParam(SqlDataType.text, text)]);
+      final direct = [ParamValueString(text)];
+      expect(serializeParams(typed), orderedEquals(serializeParams(direct)));
+      final decoded = deserializeParamValues(serializeParams(typed)).single;
+      expect((decoded as ParamValueString).value, text);
+    }
+  });
+
   group('NULL handling', () {
     test('null value converts to ParamValueNull', () {
       final params = paramValuesFromObjects([null]);

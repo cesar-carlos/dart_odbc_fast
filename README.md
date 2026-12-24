@@ -6,18 +6,31 @@
 
 `odbc_fast` is an ODBC data access package for Dart backed by an in-repo Rust engine over `dart:ffi`.
 
-Current package version: **5.0.6**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
+Current package version: **5.0.7**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
 
 ## Installation
 
-Use Dart 3.6 or later in the 3.x line. Install the ODBC driver for your database and configure its connection string or DSN. Windows provides the ODBC Driver Manager. On Linux, install unixODBC. See the [build guide](doc/BUILD.md) for native library resolution and source builds.
+Use a Dart 3 SDK with build hook support. Install the ODBC driver for your database and configure its connection string or DSN. Windows provides the ODBC Driver Manager. On Linux, install unixODBC. See the [build guide](doc/BUILD.md) for native library resolution and source builds.
 
 ```yaml
 dependencies:
-  odbc_fast: ^5.0.6
+  odbc_fast: ^5.0.7
 ```
 
 Run `dart pub get`. Application code imports `package:odbc_fast/odbc_fast.dart`. For direct FFI access, use `package:odbc_fast/odbc_fast_native.dart`.
+
+### Deploying a Dart CLI
+
+Run `dart build cli --target=bin/main.dart` from your application directory.
+On Dart 3.11.5, `dart compile exe` rejects dependencies with build hooks
+even if your code never imports `odbc_fast`.
+
+Ship the entire `build/cli/<platform>/bundle/` directory. The executable in
+`bin/` finds `lib/libodbc_engine.so` on Linux or `lib/odbc_engine.dll` on
+Windows automatically. If you see `ODBC engine library not found`, check
+that `lib/` is still next to `bin/`. For a custom location, point
+`ODBC_FAST_NATIVE_LIBRARY` to the file or, on Linux, add its directory to
+`LD_LIBRARY_PATH`. See the [deployment examples](doc/BUILD.md#deploying-a-dart-cli).
 
 ## Quick Start (High-level service)
 
