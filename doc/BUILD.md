@@ -59,8 +59,10 @@ thread while unixODBC selects its encoding. The previous thread locale is
 restored after the connection attempt.
 
 The runtime loader resolves the engine relative to the executable, even
-when you start it from another directory. A complete bundle needs no
-environment overrides. If you see `ODBC engine library not found`, check
+when you start it from another directory. On Windows, if the launch path
+and the resolved path differ in case, the loader checks that both refer
+to the same executable. A complete bundle needs no environment overrides.
+If you see `ODBC engine library not found`, check
 the bundle layout first. For a separate installation, choose one of these
 Linux examples and replace the paths with your own.
 

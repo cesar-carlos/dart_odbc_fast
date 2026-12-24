@@ -1,9 +1,12 @@
 # Plano de correção da issue #22
 
-**24/12/2026 — aceite local concluído.** A [issue #22](https://github.com/cesar-carlos/dart_odbc_fast/issues/22)
-continua aberta. A comparação usou a versão 5.0.6 (`7fc5c88`) e a árvore
-local corrigida sobre a mesma base. A execução no GitHub Actions depende do
-envio das mudanças.
+**24/12/2026 — revisão da 5.0.8.** A comparação inicial da
+[issue #22](https://github.com/cesar-carlos/dart_odbc_fast/issues/22)
+usou a 5.0.6 (`7fc5c88`) e a árvore corrigida sobre a mesma base.
+Na [CI da 5.0.7](https://github.com/cesar-carlos/dart_odbc_fast/actions/runs/51616212264),
+os testes com os drivers 17 e 18 passaram. A descoberta automática da
+DLL falhou no Windows. A [correção da 5.0.8](issue-22/bundle.md#regressão-no-windows-na-508)
+passou localmente e aguarda confirmação no GitHub Actions.
 
 | Frente | 5.0.6 | Código corrigido |
 | --- | --- | --- |
@@ -132,7 +135,6 @@ dart test -r expanded test/documentation test/example
   controle SQLite por perfil.
 - [x] Atualizar os [comandos](../TESTING.md), o [contrato](../notes/TYPE_MAPPING.md),
   o [build](../BUILD.md) e o [changelog](../../CHANGELOG.md).
-- [ ] Confirmar na CI as dependências originais, o pacote no Linux e os
-  resultados ao vivo. O job usa a imagem `2022-latest` e o SDK estável.
-  Registrar diferenças em relação ao ambiente original acima.
+- [ ] Confirmar na CI da 5.0.8 o carregamento automático da DLL no
+  Windows e repetir a validação do pacote no Linux e dos drivers 17 e 18.
 - [ ] Remover a [pendência](PENDING_IMPLEMENTATIONS.md) somente após o aceite.

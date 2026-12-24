@@ -5,6 +5,41 @@ import 'package:test/test.dart';
 
 void main() {
   group('library_loader', () {
+    test('should_resolve_only_the_same_executable_when_path_case_differs', () {
+      final root = Directory.systemTemp.createTempSync('CLI paths ');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final program = File.fromUri(root.uri.resolve('Bundle/bin/demo.exe'))
+        ..createSync(recursive: true);
+      final engine = File.fromUri(
+        root.uri.resolve('Bundle/lib/${odbcEngineLibraryFileName()}'),
+      )..createSync(recursive: true);
+      final alternate = root.uri.resolve('bundle/BIN/DEMO.EXE');
+      final other = File.fromUri(root.uri.resolve('Other/bin/demo.exe'))
+        ..createSync(recursive: true);
+
+      expect(
+        bundledOdbcEnginePath(program.path, alternate),
+        Platform.isWindows ? engine.path : isNull,
+      );
+      final reverse =
+          bundledOdbcEnginePath(alternate.toFilePath(), program.uri);
+      if (Platform.isWindows) {
+        final resolved = reverse ?? fail('Expected the bundled DLL');
+        expect(FileSystemEntity.identicalSync(resolved, engine.path), isTrue);
+      } else {
+        expect(reverse, isNull);
+      }
+      expect(bundledOdbcEnginePath(program.path, other.uri), isNull);
+      expect(
+        bundledOdbcEnginePath(program.path, Uri.parse('dart:main')),
+        isNull,
+      );
+      expect(
+        bundledOdbcEnginePath(program.path, root.uri.resolve('missing.exe')),
+        isNull,
+      );
+    });
+
     test('should_resolve_only_sibling_lib_when_executable_is_in_bin', () {
       final root = Directory.systemTemp.createTempSync('cli path ');
       addTearDown(() => root.deleteSync(recursive: true));

@@ -233,6 +233,11 @@ jobs:
           test/helpers/database_detection_test.dart
           --concurrency=4
 
+      - name: Verify relocated Windows CLI with the release DLL
+        env:
+          ODBC_TEST_CLI_BUNDLE: "1"
+        run: dart test -r expanded test/integration/cli_bundle_test.dart
+
   create-release:
     needs: [verify, build-binaries, test-windows]
     runs-on: ubuntu-latest

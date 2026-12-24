@@ -6,7 +6,7 @@
 
 `odbc_fast` is an ODBC data access package for Dart backed by an in-repo Rust engine over `dart:ffi`.
 
-Current package version: **5.0.7**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
+Current package version: **5.0.8**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
 
 ## Installation
 
@@ -14,7 +14,7 @@ Use a Dart 3 SDK with build hook support. Install the ODBC driver for your datab
 
 ```yaml
 dependencies:
-  odbc_fast: ^5.0.7
+  odbc_fast: ^5.0.8
 ```
 
 Run `dart pub get`. Application code imports `package:odbc_fast/odbc_fast.dart`. For direct FFI access, use `package:odbc_fast/odbc_fast_native.dart`.

@@ -179,14 +179,31 @@ String? resolvePreferredOdbcEngineFilePath({
   );
 }
 
+// Platform.script can retain the launch spelling on Windows while
+// Platform.resolvedExecutable uses the on-disk spelling. Ask the filesystem
+// so a distinct file in a case-sensitive directory cannot qualify.
+bool _isWindowsExecutable(File program, Uri script) {
+  if (!Platform.isWindows ||
+      !script.isScheme('file') ||
+      script.hasQuery ||
+      script.hasFragment ||
+      !script.path.toLowerCase().endsWith('.exe')) {
+    return false;
+  }
+  final launched = File.fromUri(script);
+  return program.existsSync() &&
+      launched.existsSync() &&
+      FileSystemEntity.identicalSync(program.path, launched.path);
+}
+
 /// A CLI bundle stores native assets in lib/ alongside bin/, independently
 /// of the working directory. Only look inside that specific layout.
 @visibleForTesting
 String? bundledOdbcEnginePath(String executable, Uri script) {
   final program = File(executable);
   final bin = program.parent;
-  if (bin.uri.pathSegments.where((segment) => segment.isNotEmpty).lastOrNull !=
-      'bin') {
+  final folder = bin.uri.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
+  if ((Platform.isWindows ? folder?.toLowerCase() : folder) != 'bin') {
     return null;
   }
   final lib = bin.parent.uri.resolve('lib/');
@@ -195,7 +212,11 @@ String? bundledOdbcEnginePath(String executable, Uri script) {
   final name = program.uri.pathSegments.last;
   final linuxAot = Platform.isLinux &&
       script == lib.resolveUri(Uri(pathSegments: ['libdartaot$name.so']));
-  if (script != program.uri && !linuxAot) return null;
+  if (script != program.uri &&
+      !linuxAot &&
+      !_isWindowsExecutable(program, script)) {
+    return null;
+  }
   final library = File.fromUri(lib.resolve(_libraryName()));
   return library.existsSync() ? library.path : null;
 }

@@ -65,7 +65,8 @@ Notes:
 - Checks out validated tag
 - Downloads artifacts
 - Validates both required files (`odbc_engine.dll`, `libodbc_engine.so`)
-- Waits for unit tests against the built DLL on Windows
+- Waits for Windows unit tests and a relocated CLI bundle test using the
+  release DLL. The CLI must also load when launched with different path casing.
 - Generates SHA-256 sidecars for both binaries
 - Extracts the matching CHANGELOG section as the release body
 - Publishes release via `softprops/action-gh-release`

@@ -6,7 +6,7 @@ A [matriz de capacidades](../CAPABILITIES_v3.md) descreve o suporte por driver.
 
 | Assunto | Estado | Próximo passo |
 | --- | --- | --- |
-| [Issue #22](PLANO_ISSUE_22.md) | Aceite local concluído em Linux e Windows | Confirmar os jobs no GitHub Actions após o envio do código |
+| [Issue #22](PLANO_ISSUE_22.md) | Drivers 17 e 18 aprovados na CI da 5.0.7. Correção da DLL validada localmente na 5.0.8 | Confirmar o CLI no Windows no GitHub Actions |
 | [SQL Server e MSDTC](#21-recuperação-de-transações-com-msdtc) | Ciclo básico implementado | Definir se o processo deve recuperar transações em dúvida |
 | [Oracle REF CURSOR](#22-certificação-de-ref-cursor-no-oracle) | Protocolo implementado | Certificar versões do driver e casos PL/SQL |
 | [Columnar v2](#23-desempenho-e-padrões-de-uso-do-formato-colunar) | Padrão depende do perfil | Medir antes de mudar outros perfis |

@@ -7,6 +7,12 @@ Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
 ## [Unreleased]
 
+## [5.0.8] - 2026-12-24
+
+### Fixed
+
+- **Windows CLI** bundles now find `lib/odbc_engine.dll` when the launch path differs in capitalization from the executable's path on disk. An explicit `ODBC_FAST_NATIVE_LIBRARY` still takes precedence.
+
 ## [5.0.7] - 2026-12-24
 
 ### Fixed
@@ -672,7 +678,8 @@ no intended behaviour change.
 - **ABI regression** — `abi_test.rs` pins `FfiError` layout, documented negative codes, `ParamDirection` `repr(u8)`, and MULT header constants.
 - **Dart tests** — `mock_odbc_repository`, `i_query_service_extension_test`, `odbc_service_run_in_xa_transaction_test`, and `query_result_test` updated for typed-parameter APIs and `QueryResultAccess`.
 
-[Unreleased]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.7...HEAD
+[Unreleased]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.8...HEAD
+[5.0.8]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.7...v5.0.8
 [5.0.7]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.6...v5.0.7
 [5.0.6]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.5...v5.0.6
 [5.0.5]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.4...v5.0.5

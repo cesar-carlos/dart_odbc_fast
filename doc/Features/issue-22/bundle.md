@@ -61,11 +61,27 @@ do arquivo em `ODBC_FAST_NATIVE_LIBRARY` quanto o diretório em
 `LD_LIBRARY_PATH` funcionaram separadamente. Um caminho explícito inválido
 falhou. A verificação cobriu implantação e carregamento, sem conectar ao banco.
 
+## Regressão no Windows na 5.0.8
+
+Na [CI da 5.0.7](https://github.com/cesar-carlos/dart_odbc_fast/actions/runs/51616212264/job/159540433511),
+o executável movido retornou 255 ao procurar a DLL. O caminho explícito
+funcionou. O log remoto não registrou a grafia dos caminhos. No Windows
+com Dart 3.14.3 e 3.14.5, iniciar o programa por `MOVED BUNDLE/BIN/DEMO.EXE`
+reproduziu o erro. A URI de `Platform.script` preservou a grafia usada no
+lançamento e `Platform.resolvedExecutable` refletiu a grafia em disco.
+
+Na 5.0.8, quando as URIs divergem no Windows, o carregador verifica a
+identidade dos arquivos antes de procurar a DLL na pasta `lib` do bundle.
+Outro executável com o mesmo nome continua excluído. O teste do bundle
+também roda no [workflow de release](../../../.github/workflows/release.yml)
+com a DLL compilada para distribuição, antes da publicação no GitHub.
+
 ## 3. Regressões permanentes
 
-| Teste proposto | Resultado exigido |
+| Teste | Resultado exigido |
 | --- | --- |
 | `should_load_bundled_engine_when_working_directory_changes` | O pacote movido resolve `odbc_init` fora do projeto, sem configuração adicional. |
+| `should_load_bundled_dll_when_launch_path_case_differs` | No Windows, o mesmo executável iniciado com outra capitalização encontra a DLL e retorna 0. |
 | `should_honor_explicit_library_when_bundle_is_available` | Um caminho explícito válido funciona. Um caminho explícito inexistente falha sem fallback silencioso. |
 | `should_report_missing_engine_when_bundle_is_incomplete` | Em ambiente isolado, retirar apenas a biblioteca da cópia de teste produz erro de carregamento identificável. |
 

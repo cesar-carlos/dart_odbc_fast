@@ -10,8 +10,8 @@ void main() {
   late File engine;
   late File executable;
 
-  Future<ProcessResult> run([String? override]) => Process.run(
-        executable.path,
+  Future<ProcessResult> run({String? program, String? override}) => Process.run(
+        program ?? executable.path,
         const <String>[],
         workingDirectory: root.path,
         includeParentEnvironment: false,
@@ -113,9 +113,15 @@ void main() {
           () async {
         checkLoaded(await run());
       });
+      if (Platform.isWindows) {
+        test('should_load_bundled_dll_when_launch_path_case_differs', () async {
+          final alternate = root.uri.resolve('MOVED BUNDLE/BIN/DEMO.EXE');
+          checkLoaded(await run(program: alternate.toFilePath()));
+        });
+      }
       test('should_honor_explicit_library_when_bundle_is_available', () async {
-        checkLoaded(await run(engine.path));
-        final invalid = await run('${engine.path}.missing');
+        checkLoaded(await run(override: engine.path));
+        final invalid = await run(override: '${engine.path}.missing');
         expect(invalid.exitCode, isNot(0));
         expect(invalid.stderr, contains('ODBC_FAST_NATIVE_LIBRARY'));
       });
