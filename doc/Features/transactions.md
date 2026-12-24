@@ -1,0 +1,15 @@
+# Transactions and recovery
+
+Identify the operation, who owns the handle and whether the database outcome is known. Start at the helper for callback behavior and at the runner for native completion.
+
+| Change | Start here | Focused checks |
+| --- | --- | --- |
+| runInTransaction and callback cleanup | [service](../../lib/application/services/odbc_transaction_service.dart), [handle](../../lib/infrastructure/native/wrappers/transaction_handle.dart) | [helper](../../test/application/services/odbc_service_run_in_transaction_test.dart), [handle](../../test/infrastructure/native/wrappers/transaction_handle_test.dart) |
+| Begin, isolation, access mode or lock timeout | [lifecycle](../../native/odbc_engine/src/engine/transaction/lifecycle.rs), [dialect SQL](../../native/odbc_engine/src/engine/transaction/dialect_sql.rs) | [isolation](../../native/odbc_engine/src/engine/transaction/tests/isolation.rs), [access mode](../../native/odbc_engine/src/engine/transaction/tests/access_mode.rs), [timeout](../../native/odbc_engine/src/engine/transaction/tests/lock_timeout.rs) |
+| Savepoint names and rollback | [savepoint dialect](../../lib/domain/entities/savepoint_dialect.dart), [engine](../../native/odbc_engine/src/engine/transaction/savepoint.rs) | [state](../../native/odbc_engine/src/engine/transaction/tests/savepoint.rs), [validation](../../native/odbc_engine/tests/regression/a1_savepoint_injection.rs) |
+| Commit, rollback, busy or unknown outcome | [runner](../../lib/infrastructure/repositories/runners/odbc_transaction_runner.dart), [completion status](../../lib/infrastructure/native/wrappers/transaction_completion_status.dart), [FFI](../../native/odbc_engine/src/ffi/transaction.rs) | [evidence](../../test/infrastructure/repositories/transaction_completion_evidence_test.dart), [native handles](../../native/odbc_engine/src/ffi/tests/transaction.rs) |
+| runInXaTransaction and XID phases | [XA handle](../../lib/domain/entities/xa_transaction_handle.dart), [service](../../lib/application/services/odbc_transaction_service.dart), [engine](../../native/odbc_engine/src/engine/xa/transaction.rs) | [helper](../../test/application/services/odbc_service_run_in_xa_transaction_test.dart), [phase safety](../../test/application/services/xa_phase_safety_test.dart) |
+| XA recover, resume or prepared branch | [async calls](../../lib/infrastructure/native/async_transactions.dart), [XA FFI](../../native/odbc_engine/src/ffi/xa.rs), [registry](../../native/odbc_engine/src/ffi/state/xa.rs) | [uncertain outcome](../../test/domain/entities/xa_uncertain_outcome_test.dart), [native XA](../../native/odbc_engine/src/ffi/tests/xa.rs) |
+| MSDTC enlistment or Oracle DBMS_XA | [Windows adapter](../../native/odbc_engine/src/engine/xa_dtc.rs), [Oracle adapter](../../native/odbc_engine/src/engine/xa/oracle.rs) | [DTC feature](../../native/odbc_engine/tests/regression/xa_dtc_test.rs), [Windows CI](../../.github/workflows/windows_xa_dtc_build.yml) |
+
+See [completion and recovery rules](../../.cursor/rules/execution_lifecycle.mdc) for status semantics. For in-doubt SQL Server branches use the [MSDTC runbook](../development/msdtc-recovery.md).

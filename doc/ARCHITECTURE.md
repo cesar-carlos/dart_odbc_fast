@@ -1,64 +1,28 @@
 # `dart_odbc_fast` — Dart Layer Architecture
 
-Companion to [`native/odbc_engine/ARCHITECTURE.md`](../native/odbc_engine/ARCHITECTURE.md).
-This document describes only the **Dart side** of the package: layers,
-boundaries, the public barrel, the service locator, and the runtime
-seams (sealed `OdbcBackend`, sub-interfaces of `IOdbcService`, runners
-inside the repository, event bus). It does not cover the Rust engine,
-the wire protocol, or driver behavior — those live in the native doc.
+For one adjustment, use the [implementation index](Features/README.md).
+This page describes how the Dart objects fit together. The
+[native architecture](../native/odbc_engine/ARCHITECTURE.md) covers Rust.
 
 ## High-level layering
 
 ```mermaid
-flowchart TB
-  subgraph Public["Public API barrels"]
-    P1[lib/odbc_fast.dart — curated domain + services]
-    P2[lib/odbc_fast_native.dart — opt-in FFI / repository impl]
-  end
-
-  subgraph Application["application/"]
-    A1[IOdbcService — aggregate]
-    A2[IQueryService\nITransactionService\nIPoolService\nIAdminService]
-    A3[OdbcService — concrete]
-    A4[TelemetryOdbcServiceDecorator]
-  end
-
-  subgraph Domain["domain/"]
-    D1[Connection, ConnectionOptions, QueryResult,\nOdbcMetrics, OdbcEvent, TypedColumnarResult]
-    D2[OdbcError sealed hierarchy]
-    D3[IOdbcRepository — abstraction]
-  end
-
-  subgraph Infrastructure["infrastructure/"]
-    I1[OdbcRepositoryImpl — facade]
-    I1a[OdbcCatalogRunner\nOdbcBulkRunner\nOdbcRepositoryState]
-    I2[Sealed OdbcBackend\nSyncBackend / AsyncBackend]
-    I3[NativeOdbcConnection\nAsyncNativeOdbcConnection]
-    I4[BinaryProtocolParser\nFrameAccumulator\nLazyString]
-  end
-
-  subgraph Core["core/"]
-    C1[ServiceLocator]
-    C2[AppLogger]
-  end
-
-  Public --> Application
-  Application --> Domain
-  Application --> Infrastructure
-  Infrastructure --> Domain
-  Application --> Core
-  Core --> Infrastructure
-  I1 --> I1a
-  I1 --> I2
-  I2 --> I3
-  I3 --> I4
+flowchart TD
+  Caller["Package consumer"] --> API["IOdbcService or a narrow interface"]
+  API --> Service["OdbcService and its delegates"]
+  Service --> Contract["IOdbcRepository"]
+  Contract --> Repo["OdbcRepositoryImpl and runners"]
+  Repo --> Backend["OdbcBackend"]
+  Backend --> Sync["NativeOdbcConnection"]
+  Backend --> Async["AsyncNativeOdbcConnection"]
 ```
 
-The arrows describe **import direction**. Inner layers (`domain`) never
-depend on outer layers (`infrastructure`, `application`). The
-`OdbcRepositoryImpl` façade is allowed to compose its own runners
-(`OdbcCatalogRunner`, `OdbcBulkRunner`) because the runners live in the
-same layer.
+Arrows show a call through the service stack. The interfaces live in
+[application services](../lib/application/services/) and
+[domain repositories](../lib/domain/repositories/).
+[ServiceLocator](../lib/core/di/service_locator.dart) wires the concrete
+implementations. Domain types and errors stay independent of the backend.
+For import boundaries, see [the architecture rule](../.cursor/rules/clean_architecture.mdc).
 
 ## Public API barrels
 
@@ -80,9 +44,9 @@ Package consumers have two deliberate entry points:
   `OdbcEvent` (sealed lifecycle events), `TypedColumnarResult`,
   `DartSideMetrics`.
 - **Errors** — `OdbcError` sealed hierarchy.
-- **Service contracts** — `IOdbcService` aggregate plus the four
+- **Service contracts** — `IOdbcService` aggregate plus the five
   narrower sub-interfaces (`IQueryService`, `ITransactionService`,
-  `IPoolService`, `IAdminService`).
+  `IPoolService`, `IAdminService` and `IDialectService`).
 - **Concrete service + DI** — `OdbcService`, `ServiceLocator`, opt-in
   `TelemetryOdbcServiceDecorator` / `TelemetryOdbcDecorators`.
 - **Opt-in helpers** — `LazyString`, `toTypedColumnar`, the `For`
@@ -96,96 +60,57 @@ yourself. See [`example/README.md`](../example/README.md) and
 
 ## Service locator wiring (sync vs async stack)
 
-```mermaid
-flowchart LR
-  Init[ServiceLocator.initialize\\nresolve OdbcUsageProfile] --> Mode{useAsync?}
-  Mode -- yes --> Async[Construct AsyncNativeOdbcConnection\\nWrap in AsyncBackend\\nBuild OdbcRepositoryImpl async]
-  Mode -- no --> Sync[Eagerly build NativeOdbcConnection\\nWrap in SyncBackend\\nBuild OdbcRepositoryImpl sync]
-  Async --> AsyncSvc[AsyncOdbcService — primary]
-  Sync --> SyncSvc[OdbcService]
-  Async -. lazy .-> SyncSvc
-  AsyncSvc & SyncSvc --> Consumers[Package consumers]
-```
+Both modes construct `OdbcService` over an `OdbcRepositoryImpl`.
+[ServiceLocator.initialize](../lib/core/di/service_locator.dart) selects the
+backend from the [resolved profile](../lib/core/di/resolved_odbc_usage_profile.dart)
+and passes its recommended result encoding to the repository.
+[Row-shaped queries](../lib/domain/entities/result_encoding.dart) always use row-major wire.
 
-In legacy / sync mode the service locator builds the sync stack
-eagerly. In async mode it defers sync construction until a consumer
-explicitly asks for `service`, `syncService`, `nativeConnection`, or
-`auditLogger` — avoiding a redundant ODBC environment init when the
-async stack is the primary surface.
+| Access | Sync mode | Async mode |
+| --- | --- | --- |
+| `service`, `repository` | Eager sync stack | Primary async stack |
+| `syncService`, `nativeConnection`, `auditLogger` | Existing sync stack | Create the separate sync stack on first access |
+| `asyncService`, `asyncNativeConnection`, `asyncAuditLogger` | Unavailable | Existing async stack |
+
+The `service` getter selects the telemetry decorator when configured.
+The explicit `syncService` and `asyncService` getters expose concrete services.
+See [profile and DI tests](Features/api.md) for changes to those defaults.
 
 ## Sealed `OdbcBackend`
 
-```mermaid
-flowchart LR
-  Repo[OdbcRepositoryImpl] --> B{OdbcBackend\\nsealed}
-  B --> S[SyncBackend\\nNativeOdbcConnection]
-  B --> A[AsyncBackend\\nAsyncNativeOdbcConnection]
-```
-
-The repository never holds a `dynamic _native` — it owns a typed
-[`OdbcBackend`](../lib/infrastructure/native/odbc_backend.dart) and
-dispatches every call through exhaustive pattern matching:
-
-```dart
-switch (backend) {
-  SyncBackend(:final connection) => connection.executeQuery(...),
-  AsyncBackend(:final connection) => await connection.executeQuery(...),
-}
-```
-
-This eliminates runtime casts, enables the analyzer to enforce that
-new backends require explicit handling, and lets the runners (catalog,
-bulk) accept a single `OdbcBackend` constructor argument instead of a
-sync/async pair.
+[OdbcBackend](../lib/infrastructure/native/odbc_backend.dart) has two
+variants, `SyncBackend` and `AsyncBackend`. Runners select the typed connection
+using exhaustive pattern matching, directly or through
+[OdbcFfiDispatch](../lib/infrastructure/repositories/runners/odbc_ffi_dispatch.dart).
+A new backend must cover both dispatch points and lifecycle operations.
 
 ## Sub-interfaces of `IOdbcService`
 
-```mermaid
-flowchart TB
-  IOdbcService --> IQuery[IQueryService\\nexecuteQuery, executeQueryNamed,\\nexecuteQueryColumnar, streamQuery*]
-  IOdbcService --> ITxn[ITransactionService\\nbeginTransaction, commit, rollback,\\nrunInTransaction]
-  IOdbcService --> IPool[IPoolService\\npoolCreate, poolGetConnection,\\npoolReleaseConnection, poolSetSize]
-  IOdbcService --> IAdmin[IAdminService\\ninitialize, shutdown, getMetrics,\\ngetWorkerPoolStats, events]
-```
+[IOdbcService](../lib/application/services/i_odbc_service.dart) combines
+five interfaces. [OdbcService](../lib/application/services/odbc_service.dart)
+forwards operations to capability-specific delegates.
 
-`IOdbcService` also exposes aggregate-only helpers such as
-`runInXaTransaction` (XA / 2PC ergonomics on top of `XaTransactionHandle`).
-Prefer that over manual XA chaining in application code; see
-`example/xa_2pc_demo.dart`.
+| Contract | Access through the locator | Examples |
+| --- | --- | --- |
+| [IQueryService](../lib/application/services/i_query_service.dart) | `queryService` | Parameterized queries, streaming, columnar reads |
+| [ITransactionService](../lib/application/services/i_transaction_service.dart) | `transactionService` | Begin, commit, rollback, `runInTransaction` |
+| [IPoolService](../lib/application/services/i_pool_service.dart) | `poolService` | Checkout, return, resize |
+| [IAdminService](../lib/application/services/i_admin_service.dart) | `adminService` | Lifecycle, metrics, events |
+| [IDialectService](../lib/application/services/i_dialect_service.dart) | `service` | UPSERT, RETURNING, session initialization |
 
-Consumers that only need queries should depend on `IQueryService`;
-consumers that only manage transactions should depend on
-`ITransactionService`; etc. The aggregate `IOdbcService` keeps the
-combined surface for backwards compatibility and for code that
-genuinely needs multiple categories.
-
-The opt-in `For` extension methods (`executeQueryFor(Connection conn,
-...)`) live next to each sub-interface and let call sites take a
-`Connection` instead of plumbing `connectionId` strings.
+Use the aggregate `service` for `prepare`, `executePreparedParamValues` and
+`runInXaTransaction`. The four narrow
+getters preserve instrumentation through capability decorators. The
+[connection overloads](../lib/application/services/i_query_service.dart)
+accept a `Connection` for `executeQueryFor`. The [typed parameter extensions](../lib/application/services/i_query_service_extensions.dart)
+convert Dart objects to bound values.
 
 ## Repository runners
 
-```mermaid
-flowchart LR
-  Repo[OdbcRepositoryImpl\\nfaçade] --> State[OdbcRepositoryState]
-  Repo --> Conn[OdbcConnectionRunner]
-  Repo --> Query[OdbcQueryRunner / OdbcQuerySyncRunner]
-  Repo --> Prep[OdbcQueryPreparedRunner]
-  Repo --> Multi[OdbcQueryMultiRunner]
-  Repo --> Stream[OdbcStreamRunner]
-  Repo --> Txn[OdbcTransactionRunner]
-  Repo --> Pool[OdbcPoolRunner]
-  Repo --> Admin[OdbcAdminRunner]
-  Repo --> Catalog[OdbcCatalogRunner]
-  Repo --> Bulk[OdbcBulkRunner]
-```
-
-The repository is split into composition-first runners. Each runner is
-**stateless**: it receives the `OdbcBackend`, a `nativeIdLookup` closure,
-and helpers (`parseBuffer`, `convertError`) via constructor injection so the
-façade keeps a single source of truth for cross-cutting concerns.
-
-Runners shipped today:
+[OdbcRepositoryImpl](../lib/infrastructure/repositories/odbc_repository_impl.dart)
+composes the runners and supplies shared
+[repository state](../lib/infrastructure/repositories/repository_state.dart),
+dispatch and parsing helpers. Start at the runner for the affected operation.
 
 - [`OdbcConnectionRunner`](../lib/infrastructure/repositories/runners/odbc_connection_runner.dart)
   — connect, disconnect, validate, driver capabilities.
@@ -205,15 +130,6 @@ Runners shipped today:
   — transactions, savepoints, XA.
 - [`OdbcPoolRunner`](../lib/infrastructure/repositories/runners/odbc_pool_runner.dart)
   — pool create/resize/health/checkout.
-
-Native transaction handles reserve their connection while begin, savepoint or
-completion is in progress. A busy completion returns status `2`, allowing the
-low-level Dart `TransactionHandle` to retry; driver failures are terminal and
-make the physical connection unusable. Pool checkout and resize have separate
-reservations so a connection acquired from an older pool is never published
-under its replacement. Failed checkin cleanup discards the physical connection.
-Session-scoped isolation overrides are restored to documented defaults before
-the next pooled user on SQL Server, SQLite and DB2.
 - [`OdbcAdminRunner`](../lib/infrastructure/repositories/runners/odbc_admin_runner.dart)
   — initialize, version, metrics, event bus.
 - [`OdbcCatalogRunner`](../lib/infrastructure/repositories/runners/odbc_catalog_runner.dart)
@@ -225,17 +141,24 @@ the next pooled user on SQL Server, SQLite and DB2.
 
 Shared helpers: [`OdbcFfiDispatch`](../lib/infrastructure/repositories/runners/odbc_ffi_dispatch.dart),
 [`OdbcResultParser`](../lib/infrastructure/repositories/runners/odbc_result_parser.dart).
-The split is complete. See the [historical migration summary](../native/doc/repository_split_plan.md)
-for its sequence; this section owns the current runner architecture.
+
+### Transaction completion and pool return
+
+During begin, savepoint or completion, the connection is reserved. Native
+completion status `2` keeps the handle for a later retry. Status `0` or `1`
+consumes it. A consumed handle alone cannot confirm the database outcome.
+Missing status is unknown. See the [transaction tests](Features/transactions.md)
+for operation blocking, recovery and callback failures.
+
+Pool checkout and resize use separate reservations. A checkout from an older
+pool cannot be published under its replacement. Failed checkin cleanup
+discards the physical connection. See [pool lifecycle tests](Features/runtime.md).
 
 ## Event bus pipeline
 
-```mermaid
-flowchart LR
-  Repo[OdbcRepositoryImpl\\n_emit\\u2026] --> Ctrl[Broadcast StreamController\\\\nOdbcEvent]
-  Ctrl --> Service[OdbcService bridge\\nlistens + republishes]
-  Service --> Subs[Multiple consumers\\nlog, metrics, dashboards]
-```
+The repository broadcasts events through `_emit`.
+[OdbcAdminService](../lib/application/services/odbc_admin_service.dart)
+subscribes to the repository stream and republishes it through `OdbcService`.
 
 `IAdminService.events` is a broadcast `Stream<OdbcEvent>`. The
 repository emits events at five points (today):
@@ -253,8 +176,7 @@ deliberate, additive change.
 
 ## Related documents
 
-- [`doc/ARCHITECTURE.md`](ARCHITECTURE.md)
-  — Dart layers, barrels, DI, events.
+- [Service and event tests](Features/api.md)
 - [`doc/README.md`](README.md) — documentation index.
 - [`native/odbc_engine/ARCHITECTURE.md`](../native/odbc_engine/ARCHITECTURE.md)
   — Rust engine (workers, FFI, protocol, drivers).

@@ -14,7 +14,6 @@ alwaysApply: false
 - `infrastructure`: FFI, native protocol, repositories, and external-system
   implementations.
 - `core` or `shared`: cross-cutting utilities used by multiple layers.
-- `lib/odbc_fast.dart`: curated public API barrel for package consumers.
 
 ## Dependency Direction
 
@@ -26,8 +25,7 @@ alwaysApply: false
 - `infrastructure` may depend on `domain`, `application` contracts, and
   `core/shared` when implementing outer concerns.
 - No inner layer may import an outer layer.
-- Public package exports should flow through `lib/odbc_fast.dart`, not through
-  ad-hoc scattered entrypoints.
+- Keep public exports in the two barrels described in `project_specifics.mdc`.
 
 ## Boundary Rules
 
@@ -59,11 +57,3 @@ alwaysApply: false
 - Split broad interfaces when consumers are forced to depend on unused members.
 - Keep dependency inversion at boundaries: inner policies define contracts,
   outer infrastructure provides implementations.
-
-## Smells to Fix
-
-- Domain importing native bindings, protocol, or transport code.
-- Application code parsing raw buffers or dealing with pointers.
-- One class handling validation, orchestration, persistence, and mapping.
-- Large interfaces that force clients to depend on unused members.
-- Public APIs exported accidentally instead of deliberately through the barrel.

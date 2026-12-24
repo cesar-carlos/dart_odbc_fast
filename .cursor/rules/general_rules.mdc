@@ -1,77 +1,23 @@
 ---
-description: Cross-cutting engineering principles shared by Dart and Rust code
-globs: ["lib/**/*.dart", "test/**/*.dart", "native/**/*.rs", "native/**/Cargo.toml"]
+description: Shared engineering and workspace practices
+globs: ["**/*"]
 alwaysApply: true
 ---
 
-# General Engineering Rules
+# General engineering
 
-## Core Principles
-
-- Keep code concise, technical, and easy to scan.
-- Prefer composition over inheritance when it improves flexibility.
-- Keep identifiers in English and aligned with the domain language.
-- Reduce duplication by extracting reusable logic or shared abstractions.
-- Prefer explicit contracts and strong types over loose, ad-hoc structures.
-- Prefer actionable failure messages over vague generic ones.
-
-## Structure and Readability
-
-- Keep files, classes, and functions focused on one responsibility.
-- Use clear names that communicate intent, such as `isLoading`, `hasError`,
-  and `canRetry`.
-- Replace unexplained literals with named constants when the meaning is not
-  obvious.
-- Prefer clear control flow and shallow nesting over clever compactness.
-- Split validation, transformation, IO, and business decisions when those
-  concerns start competing inside one block.
-
-## Comments and Documentation
-
-- Follow `rules_index.mdc` for documentation creation and Git guardrails.
-- Update existing documentation when the requested change makes it inaccurate.
-- Add comments only for intent, trade-offs, invariants, constraints, or
-  non-obvious behavior.
-- Do not add comments that only restate the line below them.
-- Keep comments synchronized with the implementation they describe.
-- Write comments in English when they are necessary.
-
-## Duplication and Reuse
-
-- Extract shared logic when duplicated behavior has the same contract and is
-  likely to evolve together; do not couple unrelated code to remove repetition.
-- Prefer small, stable helpers and shared abstractions over vague "utility"
-  buckets.
-- Remove dead code, commented-out code, and stale comments.
-
-## Refactoring
-
-- Keep cleanup related to the requested change; avoid unrelated rewrites.
-- Refactor in small steps when the current structure blocks safe change.
-- Separate structural cleanup from behavior changes whenever practical.
-- Preserve or characterize observable behavior before refactoring risky areas.
-- Avoid speculative refactors for hypothetical future needs.
-
-## Diagnostics and Hygiene
-
-- Follow `error_handling.mdc` for error propagation and diagnostic suppression.
-- Follow `testing.mdc` for review evidence, improvement validation, performance
-  benchmarks, and confirmed-bug regression tests.
-- Run the relevant analyzer and tests after meaningful structural changes.
-
-## Workspace Hygiene
-
-- Inspect the working tree before editing and preserve unrelated user changes.
-- Do not revert, delete, or overwrite work outside the requested scope.
-- Review the final diff and report checks run, failures, and checks not run.
-
-## Review Checklist
-
-- [ ] Names communicate intent clearly.
-- [ ] Duplication was reduced where practical.
-- [ ] Constants replace unexplained literals.
-- [ ] Comments explain why, not what.
-- [ ] Structural cleanup was kept separate from behavior changes when needed.
-- [ ] No unnecessary suppressions were introduced.
-- [ ] Review and improvement evidence meets `testing.mdc`, including regression
-  tests for confirmed bugs and benchmarks for performance claims.
+- Inspect the working tree first. Preserve unrelated work. Keep changes
+  focused, separate cleanup from behavior changes and characterize risky
+  behavior before refactoring.
+- Use concise English names, explicit contracts, strong types and named
+  constants for unclear values. Prefer composition, shallow control flow and
+  small units with one responsibility. Separate validation, transformation,
+  I/O and business decisions where they compete.
+- Reuse logic with the same contract and reason to change. Avoid speculative
+  abstractions. Remove dead code and stale comments in the affected scope.
+- Explain intent, constraints and trade-offs in English. Keep affected
+  comments and existing documentation accurate. Follow `rules_index.mdc`
+  for new documents and Git operations.
+- Use `testing.mdc` for validation and review evidence. Run the relevant
+  analyzer and tests after structural changes. Review the diff and report
+  scope, checks, failures and validation gaps.

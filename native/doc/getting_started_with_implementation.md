@@ -50,39 +50,15 @@ cd native
 cargo bench --bench comparative_bench
 ```
 
-## 4) Where to implement
+## 4) Locate the change
 
-- `src/ffi/mod.rs`: `odbc_*` C ABI entry points.
-- `src/engine/*`: query execution, streaming, transactions, pooling helpers.
-- `src/protocol/*`: binary protocol encode/decode.
-- `src/pool/*`: pooled connection lifecycle.
-- `src/observability/*`: metrics/tracing.
-- `src/security/*`: sanitization, secure buffers, audit.
+Use the [implementation index](../../doc/Features/README.md) for the
+affected Rust module, Dart caller and focused tests. For an ABI change, see
+[FFI and build checks](../../doc/Features/maintenance.md) and
+[FFI conventions](ffi_conventions.md). Use the
+[native documentation index](README.md) for other operational guides.
 
-See `odbc_engine_overview.md` for a full map.
-
-## 5) Documentation map
-
-Core references:
-
-- `ffi_api.md`: FFI reference and signatures.
-- `ffi_conventions.md`: return codes, pointer/out contracts, ID rules.
-- `odbc_engine_overview.md`: architecture and module map.
-- `data_paths.md`: execution and data flow internals.
-
-Usage and operations:
-
-- `async_api_guide.md`: async usage model from Dart.
-- `cross_database.md`: compatibility matrix, DSN/env, Docker, CI.
-- `performance_comparison.md`: benchmark snapshots.
-- `bcp_dll_compatibility.md`: SQL Server BCP requirements.
-
-Planning and process:
-
-- `plan_checklist_template.md`: reusable checklist when opening a new plan
-  document under `native/doc/`.
-
-## 6) Before merge checklist
+## 5) Before merge checklist
 
 - [ ] Scope is clear and limited.
 - [ ] Contracts updated (`ffi_api.md` / `ffi_conventions.md`) when needed.
@@ -90,7 +66,4 @@ Planning and process:
 - [ ] Lints and tests pass locally.
 - [ ] Docs updated for user-visible or operational changes.
 
-## 7) Current priority
-
-Track active priorities in the project issue tracker or open PR checklist.
-This document intentionally stays implementation-agnostic.
+For unfinished work, use the issue or the [relevant backlog item](../../doc/Features/PENDING_IMPLEMENTATIONS.md).

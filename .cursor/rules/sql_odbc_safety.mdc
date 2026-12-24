@@ -1,6 +1,6 @@
 ---
 description: SQL, ODBC, driver, and database-safety rules
-globs: ["lib/**/*.dart", "test/**/*.dart", "native/**/*.rs"]
+globs: ["lib/infrastructure/**/*.dart", "lib/application/services/*.dart", "lib/domain/builders/*.dart", "lib/domain/types/*.dart", "test/e2e/**/*.dart", "test/integration/**/*.dart", "native/**/src/engine/**/*.rs", "native/**/src/ffi/**/*.rs", "native/**/src/protocol/**/*.rs", "native/**/src/plugins/**/*.rs", "native/**/src/pool/**/*.rs", "native/**/tests/**/*.rs"]
 alwaysApply: false
 ---
 

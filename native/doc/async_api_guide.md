@@ -90,7 +90,6 @@ Tuning recomendado:
 
 Exemplos documentados:
 
-- `example/high_concurrency_worker_pool_demo.dart`
 - `example/high_concurrency_pool_demo.dart`
 - `example/async_concurrency_benchmark.dart` - compara worker pool, pool nativo,
   streaming, `ResultEncoding.columnar`, `ResultEncoding.columnarCompressed` e
@@ -283,10 +282,8 @@ async.dispose();
 
 ## Exemplos
 
-- `example/async_demo.dart` — prepare/execute com async
 - `example/execute_async_demo.dart` — `executeAsync` e `streamAsync` diretos
 - `example/quick_start_balanced_demo.dart` — ServiceLocator com `OdbcUsageProfile.balanced`
-- `example/high_concurrency_worker_pool_demo.dart` - worker pool com multiplas conexoes
 - `example/high_concurrency_pool_demo.dart` - pool nativo com limite de tarefas em voo
 - `example/async_concurrency_benchmark.dart` - benchmark local de worker pool, pool nativo e streaming
 

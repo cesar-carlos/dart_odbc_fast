@@ -6,9 +6,8 @@ alwaysApply: false
 
 # Rust Native Tooling and Tests
 
-Follow `testing.mdc` for review and improvement evidence, before/after benchmark
-methodology, and confirmed-bug regression requirements. This file owns only
-Rust-specific tooling and test selection.
+Use `testing.mdc` for review, improvement and regression evidence. For
+benchmark methodology use `performance.mdc`.
 
 ## Tooling
 

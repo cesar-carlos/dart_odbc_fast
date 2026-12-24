@@ -1,6 +1,6 @@
 ---
 description: Rust unsafe, ABI, and FFI boundary rules for the native engine
-globs: ["native/**/*.rs", "native/**/cbindgen.toml", "native/**/*.def", "native/**/*.h"]
+globs: ["native/**/src/ffi/**/*.rs", "native/**/src/handles/*.rs", "native/**/src/engine/**/*.rs", "native/**/src/observability/**/*.rs", "native/**/build.rs", "native/**/cbindgen.toml", "native/**/*.def", "native/**/*.h", "native/**/tests/*ffi*.rs", "native/**/tests/abi_test.rs"]
 alwaysApply: false
 ---
 

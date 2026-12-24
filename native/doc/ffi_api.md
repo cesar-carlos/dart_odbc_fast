@@ -1,9 +1,9 @@
 # FFI API (C ABI) — `odbc_*`
 
-This document describes the public C ABI entrypoints implemented in
-`native/odbc_engine/src/ffi/mod.rs`.
-
-The API is **stateful**: most functions interact with a process‑global `GlobalState`.
+Use the [export tables](../../doc/API_SURFACE.md#1-ffi--superfície-c-abi)
+to look up a symbol. This guide explains selected call sequences. Check
+[the FFI modules](../odbc_engine/src/ffi/) for the exact signatures and
+[state registries](../odbc_engine/src/ffi/state/) for handle ownership.
 
 ## Lifecycle
 
@@ -191,7 +191,10 @@ result wire encoding.
 
 ### `odbc_async_poll(request_id, out_status) -> int`
 
-Polls request status.
+Polls request status. For a failed query, [the poll implementation](../odbc_engine/src/ffi/query/async.rs)
+stores the structured error on the originating connection and in the legacy
+global slot. Capture SQLSTATE and the native code at this call. A successful
+poll can report a failed query in `out_status`.
 
 - **Returns**: `0` on success; `-1` on invalid request or pointer.
 - **out_status**:
@@ -590,11 +593,20 @@ Returns `txn_id > 0` on success; `0` on failure.
 
 ### `odbc_transaction_commit(txn_id) -> int`
 
-Commits and ends the transaction.
+Attempts commit. See the completion statuses below.
 
 ### `odbc_transaction_rollback(txn_id) -> int`
 
-Rolls back and ends the transaction.
+Attempts rollback. Both operations use the [same completion contract](../odbc_engine/src/ffi/transaction.rs).
+
+| Status | Local handle | Caller action |
+| --- | --- | --- |
+| `0` | Consumed | Completion succeeded. |
+| `1` | Consumed or invalid ID | Preserve diagnostics and reconcile an unknown database outcome. |
+| `2` | Retained | Busy. Keep affinity and retry completion only when available. |
+
+Missing evidence does not establish a terminal status. See the
+[transaction tests](../../doc/Features/transactions.md).
 
 ## XA / 2PC
 

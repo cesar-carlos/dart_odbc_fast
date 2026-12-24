@@ -3,6 +3,9 @@
 Curated docs for the Rust native layer under `native/`, focused on current
 behavior and operational guidance.
 
+For a specific fix, start with the [implementation index](../../doc/Features/README.md)
+to locate the Dart caller, Rust module and focused tests.
+
 ## Index
 
 ### Core references

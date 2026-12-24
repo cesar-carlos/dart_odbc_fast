@@ -1,95 +1,35 @@
 ---
 description: Project-specific rules for the odbc_fast package
-globs: ["**/*.dart", "pubspec.yaml", "analysis_options.yaml", "native/**/Cargo.toml"]
+globs: ["lib/**/*.dart", "hook/**/*.dart", "pubspec.yaml", "analysis_options.yaml", "native/**/Cargo.toml", "test/public_api_exports_test.dart", "test/native_assets_test.dart"]
 alwaysApply: false
 ---
 
 # odbc_fast - Project Specifics
 
-## Scope
+For consumers, `lib/odbc_fast.dart` exports the main API and
+`lib/odbc_fast_native.dart` exposes the opt-in infrastructure surface.
 
-This file contains only repository-specific decisions for `odbc_fast`.
+## Package contracts
 
-Keep generic guidance in:
+- Deliberately review public exports, keep names stable and prefer additive
+  changes. Expose only intended consumer types. Protect both barrels with
+  focused export tests.
+- Follow `clean_architecture.mdc`. Application services own `IOdbcService`.
+  Infrastructure owns protocol parsing, workers, native wrappers and
+  repository implementations. `core/di` wires implementations.
+- Preserve `result_dart` contracts and typed `OdbcError` variants. Translate
+  thrown exceptions at the boundary per `error_handling.mdc`. Use the package
+  logger and keep driver diagnostics separate from user-facing messages.
+- Normalize platform and driver quirks into stable Dart models at the native
+  boundary. Preserve ABI compatibility when Dart and Rust evolve together.
 
-- `general_rules.mdc`
-- `clean_architecture.mdc`
-- `coding_style.mdc`
-- `null_safety.mdc`
-- `testing.mdc`
-- `rust_style.mdc`
-- `rust_ffi.mdc`
-- `rust_cargo.mdc`
-- `rust_testing.mdc`
-- `sql_odbc_safety.mdc`
-- `generated_artifacts.mdc`
-- `error_handling.mdc`
+## Validation
 
-## Repository Profile
-
-- This repository is a pure Dart package with a Rust native engine.
-- It is not a Flutter app and should not gain Flutter-specific architectural
-  assumptions.
-- The public consumer entrypoint is `lib/odbc_fast.dart`.
-- Native functionality lives behind FFI and Rust-backed infrastructure code.
-
-## Package API and Compatibility
-
-- Treat exported Dart APIs as package contracts that require deliberate review.
-- Add or remove exports in `lib/odbc_fast.dart` intentionally, not casually.
-- Prefer additive changes over breaking changes when extending the package API.
-- Keep public names stable and explicit; avoid leaking internal helper types
-  unless they are meant for consumers.
-
-## Architecture Deltas
-
-- Follow `clean_architecture.mdc` for layer ownership and dependency direction.
-- `application` service boundaries include package contracts such as
-  `IOdbcService`.
-- `infrastructure` owns package-specific protocol parsing, async worker
-  plumbing, native wrappers, and repository implementations.
-- `core` owns DI and shared utilities, not domain behavior.
-
-## Result and Error Conventions
-
-- Use `result_dart` for fallible service and repository contracts that already
-  expose `Result<T>`.
-- Preserve typed `OdbcError` variants when propagating failures.
-- Do not replace typed failures with `bool`, sentinel strings, or ad-hoc maps.
-- Thrown exceptions that cross into `Result<T>` boundaries should be translated
-  intentionally and keep diagnostic context.
-
-## FFI and Native Boundary Rules
-
-- Follow `clean_architecture.mdc` for Dart layer isolation around native
-  concerns.
-- Follow `rust_ffi.mdc` for Rust-side ABI and FFI safety.
-- Follow `sql_odbc_safety.mdc` for SQL, ODBC, dialect, and driver boundary
-  behavior.
-- Normalize native payloads into stable Dart models before exposing them to
-  higher layers.
-- Keep platform- or driver-specific quirks localized near the boundary where
-  they are discovered.
-- When the Rust engine and Dart layer evolve together, preserve documented ABI
-  compatibility intentionally.
-
-## Logging and Diagnostics
-
-- Prefer the package logging utilities over raw `print` in runtime code.
-- Keep diagnostics actionable for package consumers and maintainers.
-- Separate consumer-facing messages from deep native or protocol detail when the
-  latter belongs in logs or structured error context.
-
-## Testing Expectations
-
-- Protect the public barrel API with focused export tests.
-- Add regression tests when changing wire formats, multi-result parsing,
-  transaction helpers, or driver capability behavior.
-- Follow `testing.mdc` when the change fixes a confirmed bug.
-- For E2E or live-driver tests, rely on centralized env helpers and clear skip
-  behavior when prerequisites are absent.
-- When changing FFI contracts or native assets behavior, add the smallest test
-  that proves Dart and native layers stay aligned.
+- Add regression tests for wire formats, multi-result parsing, transaction
+  helpers and driver capability changes. For FFI or asset changes, test
+  alignment across layers. Follow `testing.mdc` for confirmed bugs.
+- Use centralized environment helpers and explicit prerequisites for live
+  tests per `sql_odbc_safety.mdc`.
 
 ## Tooling Baseline
 

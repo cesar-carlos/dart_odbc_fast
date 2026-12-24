@@ -6,7 +6,7 @@
 
 `odbc_fast` is an ODBC data access package for Dart backed by an in-repo Rust engine over `dart:ffi`.
 
-Current package version: **5.0.5**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
+Current package version: **5.0.6**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
 
 ## Installation
 
@@ -14,7 +14,7 @@ Use Dart 3.6 or later in the 3.x line. Install the ODBC driver for your database
 
 ```yaml
 dependencies:
-  odbc_fast: ^5.0.5
+  odbc_fast: ^5.0.6
 ```
 
 Run `dart pub get`. Application code imports `package:odbc_fast/odbc_fast.dart`. For direct FFI access, use `package:odbc_fast/odbc_fast_native.dart`.
@@ -98,6 +98,7 @@ Reconnection restores the connection for subsequent operations. Enable query rep
 
 - [Runnable examples](example/README.md) for connection strings, pooling, streaming and writes
 - [Type and parameter mapping](doc/notes/TYPE_MAPPING.md) and [driver capabilities](doc/CAPABILITIES_v3.md)
+- [Implementation index](doc/Features/README.md) for contributors, with source and tests by task
 - [Architecture](doc/ARCHITECTURE.md), [test commands](doc/TESTING.md) and [documentation index](doc/README.md)
 
 ## Support

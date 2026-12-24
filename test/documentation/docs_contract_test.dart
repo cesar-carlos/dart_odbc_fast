@@ -63,12 +63,55 @@ void main() {
       );
     });
 
+    test('should_make_each_feature_guide_reachable_from_the_agent_index', () {
+      const index = 'doc/Features/README.md';
+      final entry = _localMarkdownLinkTargets(_readRepoFile('AGENTS.md'));
+      expect(entry, contains(index));
+      final targets = _localMarkdownLinkTargets(_readRepoFile(index)).toSet();
+      final guides = Directory('doc/Features')
+          .listSync()
+          .whereType<File>()
+          .map((file) => file.uri.pathSegments.last)
+          .where((name) => name.endsWith('.md') && name != 'README.md');
+      expect(guides, isNotEmpty);
+      for (final guide in guides) {
+        expect(targets, contains(guide),
+            reason: '$guide is missing from $index');
+      }
+    });
+
+    test('should_index_scoped_rules_and_keep_only_shared_rules_global', () {
+      const index = 'rules_index.mdc';
+      final rules = Directory('.cursor/rules')
+          .listSync()
+          .whereType<File>()
+          .where((file) => file.path.endsWith('.mdc'));
+      final selection = _readRepoFile('.cursor/rules/$index');
+      final global = <String>[];
+      for (final rule in rules) {
+        final name = rule.uri.pathSegments.last;
+        if (name != index) {
+          expect(selection, contains('`$name`'), reason: 'Unindexed $name');
+        }
+        final scope = RegExp(
+          r'^alwaysApply: (true|false)\r?$',
+          multiLine: true,
+        ).firstMatch(rule.readAsStringSync());
+        expect(scope, isNotNull, reason: 'Missing scope for $name');
+        if (scope?[1] == 'true') global.add(name);
+      }
+      expect(
+        global,
+        unorderedEquals([index, 'general_rules.mdc', 'error_handling.mdc']),
+      );
+    });
+
     test('should_keep_capability_docs_aligned_with_current_surface', () {
       final capabilities = _readRepoFile('doc/CAPABILITIES_v3.md');
       final typeMapping = _readRepoFile('doc/notes/TYPE_MAPPING.md');
       final pending = _readRepoFile('doc/Features/PENDING_IMPLEMENTATIONS.md');
 
-      expect(capabilities, contains('**30** `SqlDataType`'));
+      expect(capabilities, contains('`SqlDataType` input options'));
       expect(capabilities, contains('ResultEncoding.columnar'));
       expect(capabilities, contains('ResultEncoding.columnarCompressed'));
       expect(capabilities, contains('3.1.2'));
@@ -81,10 +124,26 @@ void main() {
       expect(typeMapping, contains('ParamValueRefCursorOut'));
       expect(typeMapping, contains('TVP_DESIGN_GATE.md'));
 
-      expect(pending, contains('## 1. Entregue no repo'));
-      expect(pending, contains('## 2. Aberto, mas operacional ou opt-in'));
-      expect(pending, contains('## 3. Deferido por decisao de produto'));
-      expect(pending, contains('Implementado vs certificado em driver live'));
+      expect(pending, contains('## 1. Recursos implementados'));
+      expect(
+          pending, contains('## 2. Validação operacional e testes opcionais'));
+      expect(pending, contains('## 3. Itens adiados por decisão de produto'));
+      expect(pending, contains('Certificação com drivers reais'));
+    });
+
+    test('should_list_each_public_sql_type_once_in_the_input_tables', () {
+      final types = _readRepoFile('lib/domain/types/sql_data_type.dart');
+      final publicTypes = RegExp(
+        r'(?:factory SqlDataType\.|static const SqlDataType )(\w+)',
+      ).allMatches(types).map((match) => match[1]);
+      final mapping = _readRepoFile('doc/notes/TYPE_MAPPING.md');
+      final documented = RegExp(
+        r'^\| `SqlDataType\.(\w+)',
+        multiLine: true,
+      ).allMatches(mapping).map((match) => match[1]);
+
+      expect(publicTypes, isNotEmpty);
+      expect(documented, unorderedEquals(publicTypes));
     });
 
     test('should_document_manual_live_flags_without_making_them_default', () {
@@ -101,7 +160,10 @@ void main() {
       expect(testing, contains('ODBC_EXAMPLE_DISABLE_DSN'));
 
       expect(pending, contains('doc/TESTING.md'));
-      expect(pending, contains('flags canonicos'));
+      expect(
+        pending,
+        contains('../TESTING.md#canonical-opt-in-environment-variables'),
+      );
     });
 
     test('should_keep_example_readme_links_pointing_to_existing_files', () {
@@ -286,10 +348,29 @@ void main() {
       }
     });
 
-    test('should_keep_api_surface_aligned_with_v4_5_abi', () {
+    test('should_index_each_exported_symbol_once_in_the_ffi_tables', () {
+      final exports = _readRepoFile('native/odbc_engine/odbc_exports.def')
+          .split('\n')
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty && line != 'EXPORTS')
+          .toList();
+      final surface = _readRepoFile('doc/API_SURFACE.md');
+      final ffi = surface.substring(
+        surface.indexOf('## 1. FFI'),
+        surface.indexOf('## 2. API Rust'),
+      );
+      final documented = RegExp(
+        r'^\| `((?:odbc|otel)_\w+)',
+        multiLine: true,
+      ).allMatches(ffi).map((match) => match[1]);
+      expect(exports, isNotEmpty);
+      expect(documented, unorderedEquals(exports));
+      expect(ffi, contains('**${exports.length} símbolos exportados**'));
+    });
+
+    test('should_document_abi_and_dart_buffer_contracts', () {
       final apiSurface = _readRepoFile('doc/API_SURFACE.md');
 
-      expect(apiSurface, contains('v4.6.0'));
       expect(apiSurface, contains('ABI **1.1**'));
       expect(apiSurface, contains('odbc_release_buffer'));
       expect(apiSurface, contains('streamQueryBuffer'));
@@ -297,7 +378,6 @@ void main() {
       expect(apiSurface, contains('zeroCopyResultThresholdBytes'));
       expect(apiSurface, contains('odbc_stream_start_batched'));
       expect(apiSurface, contains('odbc_stream_start_batched_options'));
-      expect(apiSurface, contains('**100**'));
       expect(apiSurface, contains('**32 KiB**'));
       expect(apiSurface, isNot(contains('**64 KiB**')));
     });

@@ -1,6 +1,6 @@
 ---
 description: Rust Cargo manifest, dependency, and feature-gate rules
-globs: ["native/**/Cargo.toml", "native/**/Cargo.lock", "native/**/*.rs"]
+globs: ["native/**/Cargo.toml", "native/**/Cargo.lock", "native/**/build.rs"]
 alwaysApply: false
 ---
 

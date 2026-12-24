@@ -1,92 +1,40 @@
 ---
-description: Index of available Cursor rules in this repository
+description: Global guardrails and task-specific rule selection
 globs: ["**/*"]
 alwaysApply: true
 ---
 
-# Rules Index
+# odbc_fast
 
-## Core Guardrails
+Dart package with a Rust engine. Stay on the current branch. Creating or
+switching branches, committing, pushing and creating documentation files
+require an explicit request.
 
-- Do not commit, push, or create documentation files unless explicitly asked.
-- Do not create or switch to a new Git branch unless the user explicitly asks
-  for branch creation; use the current branch by default.
-- Prefer self-explanatory code through naming, structure, and small units.
-- Do not suppress diagnostics unless allowed by `error_handling.mdc`.
-- Avoid duplicate rules: keep the detailed version only in the most specific
-  file.
-- This repository is a pure Dart package with a Rust native engine, not a
-  Flutter app.
+## Global
 
-## Rule Map
+Apply `general_rules.mdc` and `error_handling.mdc` once per engineering task.
+Skip files already in context. For implementation paths use
+[the task index](../../doc/Features/README.md). Search long references by
+symbol or heading. History, benchmarks, inventories and plans are on demand.
 
-- `general_rules.mdc`: cross-cutting engineering principles for Dart and Rust.
-- `clean_architecture.mdc`: application layers, package boundaries, and
-  dependency direction.
-- `coding_style.mdc`: Dart syntax, naming, imports, formatting, collections,
-  logging, and modern language features.
-- `null_safety.mdc`: nullable contracts, external-data normalization, and safe
-  null handling.
-- `testing.mdc`: test design, review and improvement evidence, performance
-  benchmarks, and the regression test required for every confirmed bug.
-- `rust_style.mdc`: Rust style, ownership, and module/API design.
-- `rust_ffi.mdc`: Rust unsafe, ABI, and FFI boundary safety.
-- `rust_cargo.mdc`: Rust Cargo manifests, dependencies, and feature gates.
-- `rust_testing.mdc`: Rust native tooling, feature, and regression-test rules.
-- `sql_odbc_safety.mdc`: SQL construction, ODBC, driver, dialect, and live DB
-  safety rules.
-- `generated_artifacts.mdc`: generated bindings, headers, artifacts, and build
-  outputs.
-- `error_handling.mdc`: cross-language error propagation and suppression
-  allowlist.
-- `project_specifics.mdc`: `odbc_fast` conventions for public API, `Result<T>`,
-  FFI boundaries, native assets, and test environment decisions.
+## Select by change
 
-## Placement Guide
+Combine matching rows, even when a path glob misses the behavior. Rules
+below are relative to `.cursor/rules/`. Read the relevant sections only.
 
-- Put generic principles in `general_rules.mdc`.
-- Put architecture-only guidance in `clean_architecture.mdc`.
-- Put Dart-only language rules in `coding_style.mdc` and `null_safety.mdc`.
-- Put test structure, review and improvement evidence, benchmark methodology,
-  and the confirmed-bug regression policy in `testing.mdc`.
-- Put Rust style, ownership, and API guidance in `rust_style.mdc`.
-- Put Rust `unsafe`, ABI, and FFI boundary rules in `rust_ffi.mdc`.
-- Put Rust manifests, dependencies, and feature gates in `rust_cargo.mdc`.
-- Put Rust native tooling, feature, and regression-test rules in
-  `rust_testing.mdc`.
-- Put SQL, ODBC, dialect, driver, and live database safety in
-  `sql_odbc_safety.mdc`.
-- Put generated bindings, headers, and build-output policy in
-  `generated_artifacts.mdc`.
-- Put every suppression and error-policy rule in `error_handling.mdc`.
-- Put package-specific conventions, dependencies, public API expectations, and
-  FFI/runtime decisions in `project_specifics.mdc`.
+| Scope | Rule owner |
+| --- | --- |
+| Any Dart, including tests, tools, examples and hooks | `coding_style.mdc`, `null_safety.mdc` |
+| Dart library | `clean_architecture.mdc`, `project_specifics.mdc` |
+| Public API, package config, native assets or release | `project_specifics.mdc` |
+| Rust | `rust_style.mdc`, `rust_testing.mdc` |
+| Cargo, dependencies or feature gates | `rust_cargo.mdc`, `rust_testing.mdc` |
+| Unsafe Rust, FFI, ABI, handles or foreign buffers | `rust_ffi.mdc`, `generated_artifacts.mdc` |
+| Bindings, cbindgen, headers, exports or build outputs | `generated_artifacts.mdc` |
+| SQL, execution, drivers, dialects, transactions, wire or live tests | `sql_odbc_safety.mdc` |
+| Completion, timeout, XA, replay, workers or resource recovery | `execution_lifecycle.mdc` |
+| Tests, reviews, fixes or improvements in any layer | `testing.mdc` plus rules for the behavior under test |
+| Benchmarks, speed or memory claims | `performance.mdc` |
+| Maintaining these rules | [README.md](README.md) |
 
-## Decision Checklist
-
-- Read `general_rules.mdc` and `error_handling.mdc` for every engineering task.
-- Read relevant files explicitly when the editor does not auto-attach rules.
-- For rule changes, follow `README.md` and verify consistency with source,
-  manifests, and CI.
-- Touching any Dart file, including examples, tools, hooks, and benchmarks:
-  read `coding_style.mdc` and `null_safety.mdc`.
-- Touching `lib/**/*.dart`: read `coding_style.mdc`, `null_safety.mdc`,
-  `clean_architecture.mdc`, `project_specifics.mdc`, and `error_handling.mdc`.
-- Touching Dart SQL, transactions, query execution, or driver behavior: also
-  read `sql_odbc_safety.mdc`.
-- Touching `test/**/*.dart`: read `testing.mdc` and any rule for the production
-  area under test.
-- Reviewing code, improving behavior or performance, or fixing a confirmed bug
-  in any layer: read `testing.mdc` for the required evidence and validation.
-- Touching `native/**/*.rs`: read `rust_style.mdc`, `rust_testing.mdc`, and
-  `error_handling.mdc`.
-- Touching native FFI, exported symbols, handles, buffers, cbindgen, or ABI:
-  also read `rust_ffi.mdc` and `generated_artifacts.mdc`.
-- Touching native SQL, ODBC driver behavior, dialects, wire formats, or live DB
-  tests: also read `sql_odbc_safety.mdc`.
-- Touching `native/**/Cargo.toml`, `Cargo.lock`, dependencies, or features:
-  also read `rust_cargo.mdc`.
-- Touching generated Dart bindings, cbindgen output, headers, symbol exports, or
-  build artifacts: read `generated_artifacts.mdc`.
-- Touching public exports, package API, native assets, or release behavior: read
-  `project_specifics.mdc`.
+Every confirmed bug requires a regression test in the fix.

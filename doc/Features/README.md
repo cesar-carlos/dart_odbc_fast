@@ -1,43 +1,38 @@
-# Features (`doc/Features`)
+# Implementation index
 
-This folder holds feature-oriented documentation: short indexes and summaries;
-deeper type and protocol notes live under `doc/notes/`.
+Choose the symptom or API below. Each page links to source and focused tests.
+Read the matching row first. Open a second page only if the call or data crosses
+that boundary. For a known symbol, search these tables directly from the root.
 
-## Contents
+```powershell
+Select-String -Path doc/Features/*.md -SimpleMatch 'savepoint'
+```
 
-| Document | Description |
-| -------- | ----------- |
-| [PENDING_IMPLEMENTATIONS.md](PENDING_IMPLEMENTATIONS.md) | PT-BR quick reference separating what is **delivered**, what remains **manual/opt-in**, and what is **product-gated** (MSDTC recovery, OCI XA shim, TVP, output capability matrix, columnar default, live E2E). |
+| Change | Entry points |
+| --- | --- |
+| [API and services](api.md) | Exports, DI, profiles, Result, events, telemetry |
+| [Queries and parameters](queries.md) | Named SQL, NULL binding, prepared, DRT1, OUT, REF CURSOR |
+| [Result decoding and streaming](results.md) | Rows, columnar, compression, MULT, batches, frame ownership |
+| [Connections and workers](runtime.md) | DSN, pool, isolate, backpressure, timeout, diagnostics, replay |
+| [Transactions](transactions.md) | Begin, savepoint, commit, rollback, XA, MSDTC, recovery |
+| [Drivers and writes](drivers.md) | Plugins, dialect, catalog, capabilities, bulk insert, BCP |
+| [FFI, build and validation](maintenance.md) | ABI, native assets, CI, examples, performance, release |
 
-## See also
+Run `dart test <test-file>` from the root for Dart. For Rust unit tests run
+`cargo test -p odbc_engine --lib <filter>` from `native/` and check that
+the expected tests ran. Integration targets and live prerequisites are in
+[TESTING.md](../TESTING.md#test-scopes). A linked test is a starting point.
 
-- [`doc/README.md`](../README.md) — documentation index.
-- [`CHANGELOG.md`](../../CHANGELOG.md) - deliveries and release history.
-- [`doc/notes/TYPE_MAPPING.md`](../notes/TYPE_MAPPING.md) - type contract,
-  directed parameters and columnar roadmap.
-- [`doc/notes/TVP_DESIGN_GATE.md`](../notes/TVP_DESIGN_GATE.md) - decisions
-  required before TVP becomes an implementation item.
-- [`doc/CAPABILITIES_v3.md`](../CAPABILITIES_v3.md) - consolidated delivered
-  capabilities, including DRT1 / `OUT1`, `MULT + OUT1`,
-  `QueryResult.additionalResults`, `QueryResult.refCursorResults` and
-  `ResultEncoding`.
-- [`doc/API_SURFACE.md`](../API_SURFACE.md) - FFI surface.
-- Repository overview: [`README.md`](../../README.md).
+## Continuing work
 
-When an item listed in `PENDING_IMPLEMENTATIONS.md` closes, update
-`CHANGELOG.md`, align `doc/CAPABILITIES_v3.md` / `doc/notes/TYPE_MAPPING.md`,
-and remove or shorten the corresponding section here.
+Use the [backlog](PENDING_IMPLEMENTATIONS.md) only for open decisions or
+external validation. Follow the relevant issue for an active task. On handoff
+record the affected symbol, what changed, the last check and the next
+unverified step there. Keep these maps current when files move.
 
 ## Release docs checklist
 
-- `CHANGELOG.md` has the user-visible change under `[Unreleased]` or the
-  release version.
-- `README.md` still reflects the supported public behavior.
-- `doc/CAPABILITIES_v3.md` matches the engine/capability matrix.
-- `doc/notes/TYPE_MAPPING.md` owns type, wire, DRT1/OUT1/MULT and columnar
-  contracts.
-- `doc/TESTING.md` lists stable and opt-in commands with the correct env flags.
-- `doc/PERFORMANCE.md` keeps row-major/columnar defaults and benchmark guidance
-  aligned with code.
-- `example/README.md` lists any new or changed examples.
-- `test/documentation` and `test/example` pass without DSN.
+- Compare [README](../../README.md) with [pubspec.yaml](../../pubspec.yaml)
+  and record user-visible changes in the [changelog](../../CHANGELOG.md).
+- Update the affected contract, examples and tests in the route above.
+  Run the [documentation and example checks](../TESTING.md#dart).

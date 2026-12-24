@@ -1,34 +1,18 @@
-# Superfície de API exposta — `odbc_engine` / `odbc_fast` v4.6.0
+# Superfície de API de `odbc_engine` e `odbc_fast`
 
-Documento que cataloga **tudo** o que o crate Rust expõe, em três camadas:
-
-1. **FFI C ABI** (`extern "C"`) — consumida pelo Dart e por qualquer cliente C.
-2. **API Rust pública** — quando `odbc_engine` é usado como `rlib`.
-3. **Telemetria OpenTelemetry** — funções FFI separadas para integração OTel.
-
-> **Fonte de verdade:** `native/odbc_engine/odbc_exports.def`, cabeçalhos
-> gerados por `cbindgen` e `native/odbc_engine/src/ffi/`. Execute
-> `dart run ffigen -v info` para regenerar os bindings Dart após mudanças no
-> ABI. **ABI atual: 1.1** (aditiva: `odbc_release_buffer`).
-
----
+Para localizar uma implementação e seus testes, use o [índice por tarefa](Features/README.md).
+A [lista de exportações](../native/odbc_engine/odbc_exports.def) define os nomes
+da ABI **1.1**. As tabelas resumem as chamadas. Confira as assinaturas nos
+[módulos FFI](../native/odbc_engine/src/ffi/) e no cabeçalho gerado pelo build.
+Veja [geração e validação dos bindings](BUILD.md#ffi-bindings).
 
 ## 1. FFI — Superfície C ABI
 
-**100 símbolos exportados** em `odbc_exports.def`:
-- **91** funções `odbc_*` (engine ODBC)
-- **6** funções `otel_*` (telemetria; bindings Dart em `opentelemetry_ffi.dart`)
+**113 símbolos exportados** em `odbc_exports.def`, incluindo 107 funções
+`odbc_*` e 6 funções [`otel_*`](../native/odbc_engine/src/observability/telemetry/mod.rs).
 
-Distribuição aproximada no código-fonte:
-- `src/ffi/` (query, pool, stream, transaction, XA, …)
-- `src/ffi/columnar_decompress.rs` (2)
-- `src/ffi/release_buffer.rs` (1 — ABI 1.1+)
-- `src/observability/telemetry/mod.rs` (6 `otel_*`)
-
-Convenção geral:
-- `c_uint` > 0 = ID de handle (conn, txn, stream, pool, request, statement, xa)
-- `c_uint` = 0 = falha (ler `odbc_get_error*` para detalhes)
-- `c_int` = 0 = sucesso, negativo = código `FfiError`
+Para interpretar IDs, códigos de conclusão e `out_written`, consulte as
+[convenções da FFI](../native/doc/ffi_conventions.md).
 
 ### 1.1 Bootstrap & introspecção (4)
 
@@ -68,8 +52,8 @@ Convenção geral:
 | `odbc_transaction_begin(conn_id, isolation, dialect) -> txn_id` | Inicia transação (v1 — sem access mode / lock timeout), inclusive em `conn_id` vindo de `odbc_pool_get_connection`. |
 | `odbc_transaction_begin_v2(conn_id, isolation, dialect, access_mode) -> txn_id` | Idem com `TransactionAccessMode` (v3.1+), também para conexões pooled checked-out. |
 | `odbc_transaction_begin_v3(conn_id, isolation, dialect, access_mode, lock_timeout_ms) -> txn_id` | Idem com `LockTimeout` (v3.4+), com serialização de `begin` por conexão. |
-| `odbc_transaction_commit(txn_id) -> c_int` | Commit: 0=sucesso, 2=ocupado/retry possível, demais=erro terminal. |
-| `odbc_transaction_rollback(txn_id) -> c_int` | Rollback: 0=sucesso, 2=ocupado/retry possível, demais=erro terminal. |
+| `odbc_transaction_commit(txn_id) -> c_int` | Commit com `0` para sucesso, `1` para falha terminal e `2` para handle ocupado. |
+| `odbc_transaction_rollback(txn_id) -> c_int` | Rollback com `0` para sucesso, `1` para falha terminal e `2` para handle ocupado. |
 | `odbc_savepoint_create(txn_id, name) -> c_int` | Nome validado/quotado. |
 | `odbc_savepoint_rollback(txn_id, name) -> c_int` | Rollback para savepoint nomeado. |
 | `odbc_savepoint_release(txn_id, name) -> c_int` | SQL-92 `RELEASE`; no-op em SQL Server. |
@@ -156,44 +140,49 @@ Adicionados em v3.0.0. Despacham via `PluginRegistry` — sem I/O, geradores pur
 | `odbc_append_returning_sql(conn_str, ...) -> c_int` | Adiciona cláusula RETURNING/OUTPUT. |
 | `odbc_get_session_init_sql(conn_str, ...) -> c_int` | JSON array com SQL de pós-conexão. |
 
-### 1.12 Execução de queries (4)
+### 1.12 Execução de queries (6)
 
 | Função | Propósito |
 |---|---|
 | `odbc_exec_query(conn_id, sql, buf, ...) -> c_int` | Sync, sem parâmetros. |
 | `odbc_exec_query_params(conn_id, sql, params, ...) -> c_int` | Sync, com `ParamValue` / DRT1 serializado e bind dinâmico de parâmetros (sem teto artificial local; limites reais vêm do protocolo/driver). |
 | `odbc_exec_query_params_options(conn_id, sql, params, encoding, ...) -> c_int` | Idem com `ResultEncoding` (row-major / columnar / columnar comprimido) (v3.9+). |
+| `odbc_exec_query_params_fetch(conn_id, sql, params, params_len, result_encoding, fetch_size, ...) -> c_int` | Execução parametrizada com formato do resultado e tamanho de leitura. |
 | `odbc_exec_query_multi(conn_id, sql, buf, ...) -> c_int` | Multi-resultset (batch `;`). |
+| `odbc_exec_query_multi_fetch(conn_id, sql, fetch_size, ...) -> c_int` | Múltiplos resultados com tamanho de leitura explícito. |
 
-### 1.13 Multi-resultset com parâmetros (1)
+### 1.13 Multi-resultset com parâmetros (2)
 
 | Função | Propósito |
 |---|---|
 | `odbc_exec_query_multi_params(conn_id, sql, params, ...) -> c_int` | Multi-resultset + parâmetros DRT1 (v3.2+) com bind dinâmico de parâmetros. |
+| `odbc_exec_query_multi_params_fetch(conn_id, sql, params, params_len, fetch_size, ...) -> c_int` | Múltiplos resultados com parâmetros e tamanho de leitura. |
 
-### 1.14 Execução assíncrona (7)
+### 1.14 Execução assíncrona (8)
 
 | Função | Propósito |
 |---|---|
 | `odbc_execute_async(conn_id, sql) -> request_id` | Submete para Tokio runtime. |
 | `odbc_execute_async_params(conn_id, sql, params) -> request_id` | Async com parâmetros DRT1 (v3.2+). |
 | `odbc_execute_async_params_options(conn_id, sql, params, encoding) -> request_id` | Async parametrizado com `ResultEncoding` (v3.9+). |
-| `odbc_async_poll(request_id, &out_status) -> c_int` | Pendente/Pronto/Erro. |
+| `odbc_execute_async_params_fetch(conn_id, sql, params, params_len, result_encoding, fetch_size) -> request_id` | Submete a consulta com formato e tamanho de leitura. |
+| `odbc_async_poll(request_id, &out_status) -> c_int` | Consulta o estado da requisição. Em caso de falha, preserva SQLSTATE e código nativo no diagnóstico da conexão. |
 | `odbc_async_get_result(request_id, buf, ...) -> c_int` | Recupera buffer quando pronto. |
 | `odbc_async_cancel(request_id) -> c_int` | `JoinHandle::abort()` cooperativo. |
 | `odbc_async_free(request_id) -> c_int` | Libera slot do `AsyncRequestManager`. |
 
-### 1.15 Statements preparados (5)
+### 1.15 Statements preparados (6)
 
 | Função | Propósito |
 |---|---|
 | `odbc_prepare(conn_id, sql, timeout_ms) -> stmt_id` | Prepara e cacheia. |
 | `odbc_execute(stmt_id, params, buf, ...) -> c_int` | Executa com bind dinâmico, reutilizando o mesmo pipeline parametrizado do runtime. |
+| `odbc_execute_options(stmt_id, params, params_len, timeout_override_ms, fetch_size, result_encoding, ...) -> c_int` | Execução de statement preparado com opções de timeout, leitura e formato. |
 | `odbc_cancel(stmt_id) -> c_int` | `SQLCancel`; gera erro estruturado se driver não suporta. |
 | `odbc_close_statement(stmt_id) -> c_int` | Fecha e remove do cache. |
 | `odbc_clear_all_statements() -> c_int` | Limpa todos os statements (shutdown helper). |
 
-### 1.16 Streaming de resultados (14)
+### 1.16 Streaming de resultados (19)
 
 Streaming **single-result** no Dart (`streamQuery`, repositório e serviço) usa
 **batched** por padrão (`odbc_stream_start_batched`). `streamQueryColumnar` usa
@@ -210,9 +199,15 @@ em `streamQueryBuffer` e spill-to-disk.
 | `odbc_stream_start_batched_params(conn_id, sql, params, params_len, fetch_size, chunk_size, ...) -> stream_id` | Batched com buffer de params Input (mesmo wire de `odbc_exec_query_params`). |
 | `odbc_stream_start_batched_params_options(..., result_encoding, ...) -> stream_id` | Batched + params + `ResultEncoding`. |
 | `odbc_stream_start_async(conn_id, sql, ...) -> stream_id` | Worker + status async. |
-| `odbc_stream_start_async_params` / `_params_options` | Async batched com params Input. |
-| `odbc_stream_multi_start_batched(conn_id, sql, ...) -> stream_id` | Multi-result batched (v3.3+). Cada frame é `[tag:u8][len:u32][payload]`. |
-| `odbc_stream_multi_start_async(conn_id, sql, ...) -> stream_id` | Multi-result async (v3.3+). |
+| `odbc_stream_start_async_options(conn_id, sql, fetch_size, chunk_size, result_encoding) -> stream_id` | Stream assíncrono com formato explícito. |
+| `odbc_stream_start_async_params(conn_id, sql, params, ...) -> stream_id` | Stream assíncrono com parâmetros de entrada. |
+| `odbc_stream_start_async_params_options(conn_id, sql, params, params_len, fetch_size, chunk_size, result_encoding) -> stream_id` | Parâmetros e formato explícito. |
+| `odbc_stream_multi_start_batched(conn_id, sql, ...) -> stream_id` | Múltiplos resultados em lotes. Cada frame contém `[tag:u8][len:u32][payload]`. |
+| `odbc_stream_multi_start_batched_options(conn_id, sql, fetch_size, chunk_size, result_encoding) -> stream_id` | Lotes com formato explícito. |
+| `odbc_stream_multi_start_batched_params_options(conn_id, sql, params, params_len, fetch_size, chunk_size, result_encoding) -> stream_id` | Lotes com parâmetros e formato explícito. |
+| `odbc_stream_multi_start_async(conn_id, sql, ...) -> stream_id` | Múltiplos resultados assíncronos. |
+| `odbc_stream_multi_start_async_options(conn_id, sql, fetch_size, chunk_size, result_encoding) -> stream_id` | Múltiplos resultados assíncronos com formato explícito. |
+| `odbc_stream_multi_start_async_params_options(conn_id, sql, params, params_len, fetch_size, chunk_size, result_encoding) -> stream_id` | Múltiplos resultados assíncronos com parâmetros e formato explícito. |
 | `odbc_stream_poll_async(stream_id, &out_status) -> c_int` | Pending/Ready/Done/Cancelled/Error. |
 | `odbc_stream_fetch(stream_id, buf, buf_len, &out_written, &has_more) -> c_int` | Lê próximo chunk. |
 | `odbc_stream_cancel(stream_id) -> c_int` | Cancelamento cooperativo. |
@@ -236,12 +231,14 @@ em `streamQueryBuffer` e spill-to-disk.
 | `odbc_bulk_insert_array(conn_id, table, payload, ...) -> c_int` | Array binding (`SQL_ATTR_PARAMSET_SIZE`). |
 | `odbc_bulk_insert_parallel(pool_id, payload, parallelism, ...) -> c_int` | rayon + N conexões com `BulkPartialFailure` estruturado. |
 
-### 1.19 Columnar decompress (2)
+### 1.19 Columnar decompress (4)
 
 | Função | Propósito |
 |---|---|
 | `odbc_columnar_decompress(algo, in_ptr, in_len, out, out_len, out_cap) -> c_int` | Descomprime coluna (zstd=1, lz4=2) retornando buffer alocado pelo Rust. |
 | `odbc_columnar_decompress_free(p, len, cap)` | Libera buffer retornado por `odbc_columnar_decompress`. |
+| `odbc_columnar_decompress_release(pointer)` | Libera pelo ponteiro registrado. Pode ser chamada pelo finalizador. |
+| `odbc_columnar_decompress_allocation_count() -> u64` | Conta buffers ainda registrados. Retorna `u64::MAX` se o registro estiver corrompido por um panic. |
 
 Bindings Dart: `columnar_decompress_ffi.dart` (fora de `OdbcBindings`).
 
@@ -289,7 +286,11 @@ pub use protocol::{
 // #[cfg(feature = "ffi-tests")]    pub use ffi::{ odbc_connect, odbc_init, ... };
 ```
 
-Os demais módulos (`engine`, `plugins`, `pool`, `protocol`, `security`, `observability`, `versioning`) são públicos mas acessados como `odbc_engine::module::Item`.
+Confira a visibilidade em [lib.rs](../native/odbc_engine/src/lib.rs).
+Os módulos públicos são `engine`, `ffi`, `observability`, `plugins`, `pool`,
+`protocol` e `security`. O módulo `test_helpers` depende de `test-helpers`.
+As seções abaixo também descrevem tipos internos de `error` e `versioning`.
+Os tipos de erro reexportados ficam acessíveis pela raiz do crate.
 
 ### 2.1 `engine::` — núcleo de execução
 
@@ -451,13 +452,13 @@ Métodos: `sqlstate()`, `native_code()`, `message()`, `is_retryable()`,
 | Feature | Default | Adiciona |
 |---|---|---|
 | `observability` | ✓ | `OtlpExporter` (HTTP via `ureq`). |
-| `test-helpers` | ✓ | `load_dotenv()` para carregar `.env` em testes. |
+| `test-helpers` | ✗ | `load_dotenv()` para carregar `.env` em testes. |
 | `block-cursor-fetch` | ✓ | `BlockCursor` + `ColumnarAnyBuffer` row-major fetch e rota colunar direta (`engine::core::block_fetch` / `columnar_fetch`). Batch tunável via `ODBC_FAST_BLOCK_FETCH_BATCH`. |
 | `statement-handle-reuse` | ✓ | LRU per-conexão de `OwnedPreparedStatement` (RAII que confina o `mem::transmute` em um único ponto). Reutiliza parâmetros legacy sem NULL ou com tipo inferível; streaming MULT invalida no erro/cancelamento/abandono. |
 | `sqlserver-bcp` | ✗ | `BulkCopyExecutor` (Windows + DLL `bcp.dll`). |
 | `ffi-tests` | ✗ | Habilita `tests/ffi_compatibility_test.rs` e expõe FFI no `lib`. |
 | `xa-dtc` | ✗ | XA / 2PC no SQL Server via MSDTC (Windows-only, COM + `windows` crate). |
-| `xa-oci` | ✗ | XA / 2PC no Oracle via `libclntsh` / `oci.dll` (carregado dinamicamente). |
+| `xa-oci` | ✗ | Adaptador OCI experimental. O fluxo Oracle suportado usa `SYS.DBMS_XA` via ODBC. |
 | `columnar-v2` | ✗ | Constantes de protocolo columnar v2 e bench de referência. |
 
 Para optar pelos perfis legados (caminho per-cell sem reuso de prepared):
@@ -478,7 +479,7 @@ O package Dart `odbc_fast` consome a ABI C via `dart:ffi`. Os helpers de mais al
 | `odbc_exec_query*` / `odbc_exec_query_multi*` | `executeQuery*` / `executeQueryMultiFull` / `executeQueryMultiParamValues` / `executeQueryDirectedParams` |
 | `odbc_execute_async`, `odbc_async_*` | `Future<Result>` / async lifecycle APIs |
 | `odbc_stream_*` | `streamQuery` (batched default), `streamQueryBuffer` (legado), `streamQueryMulti` (coalescido) e `streamQueryMultiBatches` (um item por fetch) |
-| `streamQueryColumnar` (Dart) | `streamQuery` + `toTypedColumnar`; wire columnar → `executeQueryColumnarParamValues` |
+| `streamQueryColumnar` (Dart) | [Processamento colunar por lote](../lib/infrastructure/repositories/runners/stream_columnar_runner.dart) e [seleção de suporte](../lib/infrastructure/repositories/runners/stream_capability_policy.dart) |
 | `recommendedResultEncoding` | `ServiceLocator` / `ResolvedOdbcUsageProfile` (server presets → columnar) |
 | `zeroCopyResultThresholdBytes` | `ffi_buffer_helper.dart` — **32 KiB**, disponível para buffers transitórios alocados por Dart sem depender de símbolo nativo opcional |
 | `odbc_bulk_insert_*` | `bulkInsert` / `bulkInsertParallel` |
@@ -500,22 +501,14 @@ O package Dart `odbc_fast` consome a ABI C via `dart:ffi`. Os helpers de mais al
 
 ---
 
-## 6. Estatísticas
+## 6. Referências para conferência
 
-| Categoria | Quantidade |
-|---|---|
-| FFI exportados (`odbc_exports.def`) | **100** |
-| — `odbc_*` | 91 |
-| — `otel_*` | 6 |
-| Módulos públicos | 9 (`engine`, `error`, `ffi`, `observability`, `plugins`, `pool`, `protocol`, `security`, `versioning`) |
-| Plugins de driver implementados | 9 (`sqlserver`, `postgres`, `mysql`, `mariadb`, `oracle`, `sybase`, `sqlite`, `db2`, `snowflake`) |
-| Variantes de `OdbcError` | 16 |
-| Modos de streaming | 5 (sync buffer, batched mpsc, async Tokio, multi batched, multi async) |
-| Modos de bulk insert | 4 (`ArrayBinding`, `BulkCopy` BCP, `ParallelBulkInsert::Independent`, `ParallelBulkInsert::PerChunkTransactional`) |
-| Códigos `FfiError` | 10 |
-| Feature flags | 9 (`observability`, `test-helpers`, `block-cursor-fetch`, `statement-handle-reuse`, `sqlserver-bcp`, `ffi-tests`, `xa-dtc`, `xa-oci`, `columnar-v2`) |
-| `OdbcType` variantes | 19 (discriminantes 1–19 estáveis) |
-| `SqlDataType` kinds (Dart) | 27 implementados |
+| Contrato | Fonte |
+| --- | --- |
+| Símbolos nativos e bindings | [Verificador de exportações](../tool/check_ffi_exports.dart) |
+| Features e dependências opcionais | [Cargo.toml](../native/odbc_engine/Cargo.toml) |
+| Plugins por driver | [Matriz de capacidades](CAPABILITIES_v3.md#compatibility-matrix) |
+| Tipos, parâmetros e resultados | [Mapeamento de tipos](notes/TYPE_MAPPING.md) |
 
 ---
 
@@ -529,10 +522,10 @@ ou de infraestrutura que o barrel principal omite de propósito:
 
 | Símbolo / área | Barrel | `odbc_fast_native.dart` |
 | -------------- | ------ | ----------------------- |
-| `ServiceLocator`, `IOdbcService`, sub-interfaces, `IQueryRepository` / `IPoolRepository` / … | ✅ | reexporta via `odbc_fast.dart` (importe o barrel principal) |
+| `ServiceLocator`, `IOdbcService`, sub-interfaces, `IQueryRepository` / `IPoolRepository` / … | ✅ | ❌ Importe o barrel principal |
 | `NativeOdbcConnection`, `AsyncNativeOdbcConnection` | ❌ | ✅ |
 | `OdbcRepositoryImpl` (façade que compõe os runners) | ❌ | ✅ |
-| `OdbcPoolFactory`, `PoolOptions` (nativo) | parcial no barrel de domínio | ✅ factory + opções nativas |
+| `OdbcPoolFactory`, `PoolOptions` | Apenas `PoolOptions` | Factory e as mesmas opções de domínio |
 | `AsyncError` / `AsyncErrorCode` | ❌ | ✅ |
 | OpenTelemetry FFI (`OpenTelemetryFFI`) | ❌ | ✅ |
 | `DriverCapabilitiesMapper` (JSON → domínio) | ❌ | ✅ |
@@ -546,21 +539,10 @@ ainda não expostos (ver matriz em [`example/README.md`](../example/README.md)).
 
 | Área | Arquivo(s) |
 |---|---|
-| **30** kinds `SqlDataType` (+ interval / geometry / …) | `lib/domain/types/sql_data_type.dart` |
+| `SqlDataType` e seus valores de `kind` | `lib/domain/types/sql_data_type.dart` |
 | `ParamDirection` | `lib/domain/types/param_direction.dart` |
 | `DirectedParam` / `serializeDirectedParams` (DRT1) | `lib/infrastructure/native/protocol/directed_param.dart` |
 | Flags columnar v2 (detecção de cabeçalho) | `lib/infrastructure/native/protocol/columnar_v2_flags.dart` |
 | `OdbcDriverFeatures` (upsert/returning/session init) | `lib/infrastructure/native/driver_capabilities_v3.dart` |
-| `XaTransactionHandle` | `lib/infrastructure/native/wrappers/xa_transaction_handle.dart` |
+| `XaTransactionHandle` | [Contrato](../lib/domain/entities/xa_transaction_handle.dart) e [adaptador nativo](../lib/infrastructure/native/wrappers/xa_transaction_handle.dart) |
 | `OdbcUsageProfile` / `ResolvedOdbcUsageProfile` | `lib/domain/entities/odbc_usage_profile.dart` and `lib/core/di/resolved_odbc_usage_profile.dart` |
-
----
-
-*Atualizado para **odbc_fast v4.6.0** (ABI **1.1**, `odbc_release_buffer`,
-`odbc_stream_start_batched_options`, streaming batched default,
-`streamQueryBuffer` / `streamQueryMultiBatches`, `recommendedResultEncoding`,
-zero-copy **32 KiB** por `malloc.nativeFree`, binary float/bool wire
-dual-support, **100** exports em `odbc_exports.def`).
-Para cada funcionalidade com "fix" há um teste de regressão correspondente em
-`native/odbc_engine/tests/regression/` e
-`test/infrastructure/native/bindings/ffi_exports_contract_test.dart`.*

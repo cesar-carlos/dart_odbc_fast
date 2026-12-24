@@ -5,11 +5,9 @@
 **Owns:** type mapping, typed parameter wire shapes, DRT1 / `OUT1` / `MULT`,
 Oracle ref-cursor wire details and columnar result protocol notes.
 
-> Working document under `doc/notes/`. Implementation status is marked
-> next to each section. When in doubt, the source of truth is the code
-> referenced inline.
-
-**Last verified against code:** 2026-08-15 (`4.5.1`; DRT1 / `OUT1` / `MULT`, Oracle `REF CURSOR`, `ResultEncoding.columnar` / `columnarCompressed`, columnar v2 row + typed direct decode, `executeQueryColumnar` / `streamQueryColumnar`, binary float/bool dual-decode, certification table — wire additive with legacy UTF-8 still accepted)
+Find the [query and binding paths](../Features/queries.md) or
+[result and stream decoders](../Features/results.md) by symptom.
+For driver certification, see [the directional matrix](#312-directional-capability-matrix-canonical).
 
 ---
 
@@ -29,7 +27,7 @@ Six concrete `ParamValue` subclasses with a stable wire tag:
 | `ParamValueBinary`  | `5`      | raw bytes                              |
 
 Code: `lib/infrastructure/native/protocol/param_value.dart`,
-`native/odbc_engine/src/protocol/param_value.rs`.
+[Rust parameter codec](../../native/odbc_engine/src/protocol/param_value/mod.rs).
 
 #### Auto-conversion (`paramValuesFromObjects` / `toParamValue`)
 
@@ -101,32 +99,36 @@ Decoder rules in `binary_protocol.dart::_convertData`:
 Opt-in typed parameters layered on top of `ParamValue`. Existing untyped
 calls continue to work unchanged.
 
-Code: `lib/infrastructure/native/protocol/param_value.dart` (the
-`SqlDataType` class for definitions, `_toTypedParamValue` for the
-dispatcher).
+The [SqlDataType declarations](../../lib/domain/types/sql_data_type.dart)
+provide 29 public options. The [Dart converter](../../lib/infrastructure/native/protocol/param_value_conversion.dart)
+handles 31 distinct `kind` values because `json` and `xml` also have
+`json_validated` and `xml_validated` forms. These are input validation choices,
+separate from the wire tags in section 1.1.
 
-**30 kinds shipped** in `SqlDataType` (roadmap complete for the
-explicit-typing layer):
+A typed null becomes `ParamValueNull` before conversion. When debugging
+prepared NULL parameters, check the [driver binding plan](../../native/odbc_engine/src/engine/core/execution/param_binding.rs)
+and [cached statement path](../../native/odbc_engine/src/handles/cached_connection.rs)
+for the described marker type.
 
-#### Cross-engine kinds (20)
+#### Cross-engine options (21)
 
 | Kind                                  | Accepts                            | Wire                  | Notes                                              |
 | ------------------------------------- | ---------------------------------- | --------------------- | -------------------------------------------------- |
 | `SqlDataType.int32`                   | `int` (32-bit range)               | `ParamValueInt32`     | Range-validated.                                   |
 | `SqlDataType.int64`                   | `int`                              | `ParamValueInt64`     | Always 64-bit.                                     |
-| `SqlDataType.smallInt` *(new)*        | `int` ∈ `[-32768, 32767]`          | `ParamValueInt32`     | Range-validated; wire shared with int32.            |
-| `SqlDataType.bigInt` *(new)*          | `int`                              | `ParamValueInt64`     | Idiomatic alias for `int64` — wire-equality pinned by test. |
-| `SqlDataType.tinyInt` *(new)*         | `int` ∈ `[0, 255]`                 | `ParamValueInt32`     | Unsigned, SQL Server / Sybase convention.          |
-| `SqlDataType.bit` *(new)*             | `bool` OR `int` ∈ `{0, 1}`         | `ParamValueInt32`     | Idiomatic for `BIT` columns; rejects `int` outside `{0, 1}`. |
+| `SqlDataType.smallInt`        | `int` ∈ `[-32768, 32767]`          | `ParamValueInt32`     | Range-validated; wire shared with int32.            |
+| `SqlDataType.bigInt`          | `int`                              | `ParamValueInt64`     | Idiomatic alias for `int64` — wire-equality pinned by test. |
+| `SqlDataType.tinyInt`         | `int` ∈ `[0, 255]`                 | `ParamValueInt32`     | Unsigned, SQL Server / Sybase convention.          |
+| `SqlDataType.bit`             | `bool` OR `int` ∈ `{0, 1}`         | `ParamValueInt32`     | Idiomatic for `BIT` columns; rejects `int` outside `{0, 1}`. |
 | `SqlDataType.boolAsInt32`             | `bool`                             | `ParamValueInt32`     | Same wire as `bit`, but rejects `int` for type discipline. |
 | `SqlDataType.decimal({precision, scale})` | `num` or `String`              | `ParamValueDecimal`   | Optional precision/scale metadata.                 |
-| `SqlDataType.money` *(new)*           | `num` or `String`                  | `ParamValueDecimal`   | Fixed 4-fractional-digit convention (SQL Server `MONEY`); rejects NaN/Infinity. |
+| `SqlDataType.money`           | `num` or `String`                  | `ParamValueDecimal`   | Fixed 4-fractional-digit convention (SQL Server `MONEY`); rejects NaN/Infinity. |
 | `SqlDataType.varChar({length})`       | `String`                           | `ParamValueString`    | Optional length metadata.                          |
 | `SqlDataType.nVarChar({length})`      | `String`                           | `ParamValueString`    | UTF-16 conceptually; same wire (UTF-8).            |
-| `SqlDataType.text` *(new)*            | `String`                           | `ParamValueString`    | No length cap (`TEXT` / `NTEXT` / `CLOB` convention). |
+| `SqlDataType.text`            | `String`                           | `ParamValueString`    | No length cap (`TEXT` / `NTEXT` / `CLOB` convention). |
 | `SqlDataType.json({validate})`        | `String`, `Map<String,dynamic>`, `List<dynamic>` | `ParamValueString` | `validate: true` uses kind `json_validated` and round-trips through `jsonDecode`. |
-| `SqlDataType.xml({validate})` *(new)* | `String`                           | `ParamValueString`    | `validate: true` runs a cheap structural shape check (`<...>`). |
-| `SqlDataType.uuid` *(new)*            | `String` (canonical / bare-hex / `{...}`) | `ParamValueString` | Folds to lowercase canonical 8-4-4-4-12.   |
+| `SqlDataType.xml({validate})` | `String`                           | `ParamValueString`    | `validate: true` runs a cheap structural shape check (`<...>`). |
+| `SqlDataType.uuid`            | `String` (canonical / bare-hex / `{...}`) | `ParamValueString` | Folds to lowercase canonical 8-4-4-4-12.   |
 | `SqlDataType.varBinary({length})`     | `List<int>`                        | `ParamValueBinary`    | Optional length metadata.                          |
 | `SqlDataType.dateTime`                | `DateTime` or `String`             | `ParamValueString`    | `DateTime` validated for year ∈ `[1, 9999]`.       |
 | `SqlDataType.date`                    | `String`                           | `ParamValueString`    | Caller formats as the engine expects.              |
@@ -134,7 +136,7 @@ explicit-typing layer):
 | `SqlDataType.interval`                | `Duration` or `String`              | `ParamValueString`    | `Duration` → `'<n> seconds'` (broadly portable). |
 | `SqlDataType.intervalYearToMonth`     | `String`, `List<int>` length 2 `[y,m]`, or `Map` with `years` / `months` | `ParamValueString` | `INTERVAL 'y-m' YEAR TO MONTH`; months in list/map form are validated `0..11`. |
 
-#### Engine-specific kinds (8)
+#### Engine-specific options (8)
 
 These wrap the same wire primitives as the cross-engine kinds; the
 value lives in the per-kind validation and the type-discipline at the
@@ -176,7 +178,7 @@ and rejects mismatches with `ArgumentError` (e.g. `SqlDataType.int32`
 with a `String` value, or `SqlDataType.uuid` with a malformed string).
 
 **Directional binding:** `ParamDirection`, `DirectedParam`, `serializeDirectedParams`
-(DRT1), and `paramValuesFromDirected` (`lib/.../directed_param.dart`). The
+(DRT1), and `paramValuesFromDirected` ([directed_param.dart](../../lib/infrastructure/native/protocol/directed_param.dart)). The
 v0/legacy `paramValuesFromDirected` list is **IN-only** (throws for `output` /
 `inOut`); `OUT` / `INOUT` use DRT1 and
 `IOdbcService.executeQueryDirectedParams` (see §3.1).
@@ -189,15 +191,15 @@ Each plugin opts into capability traits (`BulkLoader`, `Upsertable`,
 
 | Plugin                                            | Engine id    | Notes                                     |
 | ------------------------------------------------- | ------------ | ----------------------------------------- |
-| `native/odbc_engine/src/plugins/sqlserver.rs`     | `sqlserver`  | MERGE, OUTPUT, brackets quoting           |
-| `native/odbc_engine/src/plugins/postgres.rs`      | `postgres`   | ON CONFLICT, RETURNING, COPY              |
-| `native/odbc_engine/src/plugins/mysql.rs`         | `mysql`      | ON DUPLICATE KEY UPDATE, LOAD DATA, backtick |
-| `native/odbc_engine/src/plugins/mariadb.rs`       | `mariadb`    | RETURNING (MariaDB-only), backtick, UUID  |
-| `native/odbc_engine/src/plugins/oracle.rs`        | `oracle`     | MERGE, RETURNING INTO, FETCH FIRST        |
-| `native/odbc_engine/src/plugins/sybase.rs`        | `sybase_*`   | sysobjects catalog, ASA/ASE detection     |
-| `native/odbc_engine/src/plugins/sqlite.rs`        | `sqlite`     | ON CONFLICT, RETURNING, sqlite_master     |
-| `native/odbc_engine/src/plugins/db2.rs`           | `db2`        | MERGE, FROM FINAL TABLE, SYSCAT           |
-| `native/odbc_engine/src/plugins/snowflake.rs`     | `snowflake`  | MERGE, RETURNING, VARIANT/OBJECT/ARRAY    |
+| [sqlserver/mod.rs](../../native/odbc_engine/src/plugins/sqlserver/mod.rs)     | `sqlserver`  | MERGE, OUTPUT, brackets quoting           |
+| [postgres/mod.rs](../../native/odbc_engine/src/plugins/postgres/mod.rs)      | `postgres`   | ON CONFLICT, RETURNING, COPY              |
+| [mysql/mod.rs](../../native/odbc_engine/src/plugins/mysql/mod.rs)         | `mysql`      | ON DUPLICATE KEY UPDATE, LOAD DATA, backtick |
+| [mariadb/mod.rs](../../native/odbc_engine/src/plugins/mariadb/mod.rs)       | `mariadb`    | RETURNING (MariaDB-only), backtick, UUID  |
+| [oracle/mod.rs](../../native/odbc_engine/src/plugins/oracle/mod.rs)        | `oracle`     | MERGE, RETURNING INTO, FETCH FIRST        |
+| [sybase/mod.rs](../../native/odbc_engine/src/plugins/sybase/mod.rs)        | `sybase_*`   | sysobjects catalog, ASA/ASE detection     |
+| [sqlite/mod.rs](../../native/odbc_engine/src/plugins/sqlite/mod.rs)        | `sqlite`     | ON CONFLICT, RETURNING, sqlite_master     |
+| [db2/mod.rs](../../native/odbc_engine/src/plugins/db2/mod.rs)           | `db2`        | MERGE, FROM FINAL TABLE, SYSCAT           |
+| [snowflake/mod.rs](../../native/odbc_engine/src/plugins/snowflake/mod.rs)     | `snowflake`  | MERGE, RETURNING, VARIANT/OBJECT/ARRAY    |
 
 Engines without a dedicated plugin (Redshift, BigQuery, MongoDB) fall
 back to the generic SQL-92 path. The canonical ids are listed in
@@ -253,7 +255,7 @@ surface — TVP and `request.output` are explicitly out of scope today
 
 ---
 
-## 3. Result parameters & columnar (MVP in progress)
+## 3. Result parameters and columnar encoding
 
 ### 3.1 Output parameters (MVP)
 
@@ -371,7 +373,7 @@ claims. Other docs should link here instead of repeating the matrix.
 | Binary (`ParamValueBinary`) and binary typed aliases | Supported as input. | Rejected with `DIRECTED_PARAM|binary_out_inout_not_implemented`. | Rejected with `DIRECTED_PARAM|binary_out_inout_not_implemented`. | None. | Product-gated until a binary output wire/buffer design is approved. |
 | Oracle `ParamValueRefCursorOut` | Not an input value. | Oracle-only path strips the `?`, reads cursor result sets with `SQLMoreResults`, and emits `RC1\0`. | Rejected with `DIRECTED_PARAM|ref_cursor_out_invalid_direction`. | `RC1\0`; scalar `OUT1` does not include cursor payloads. | Implemented for Oracle ODBC pattern; live driver certification is opt-in. |
 | TVP / table-shaped values | Not implemented. | Not implemented. | Not implemented. | None. | Product-gated by [`TVP_DESIGN_GATE.md`](TVP_DESIGN_GATE.md). |
-| Exhaustive `SqlDataType` x direction matrix | 30 input kinds shipped. | Not claimed as exhaustive. | Not claimed as exhaustive. | Depends on the concrete `ParamValue` shape above. | Product-gated beyond scalar/text DRT1. |
+| Exhaustive `SqlDataType` x direction matrix | See the input options in section 1.3. | Not claimed as exhaustive. | Not claimed as exhaustive. | Depends on the concrete `ParamValue` shape above. | Product-gated beyond scalar/text DRT1. |
 
 ### 3.2 Columnar protocol v2 (decode path)
 
@@ -381,13 +383,13 @@ claims. Other docs should link here instead of repeating the matrix.
 - **Dart — row decode:** `BinaryProtocolParser.parse` / `parseWithOutputs`
   accept **v2** (row-major and columnar) and optional `OUT1` after the main
   message. Columnar v2 layout is decoded in
-  `lib/.../binary_protocol_columnar.dart` (`parseColumnarV2ToRowBuffer`).
+  [binary_protocol_columnar.dart](../../lib/infrastructure/native/protocol/binary_protocol_columnar.dart) (`parseColumnarV2ToRowBuffer`).
 - **Dart — typed direct decode:** `parseColumnarV2ToTyped` in the same module
   and `IOdbcService.executeQueryColumnar` / `streamQueryColumnar` return
   `TypedColumnarResult` without materializing row lists when the workload fits
   the typed columnar path (see `stream_columnar_runner.dart`).
 - **Compression:** per-column zstd/LZ4 blocks use the native FFI
-  `odbc_columnar_decompress` (see `lib/.../columnar_decompress_ffi.dart`); if
+  `odbc_columnar_decompress` (see [columnar_decompress_ffi.dart](../../lib/infrastructure/native/columnar_decompress_ffi.dart)); if
   the library is missing *or* the payload is invalid, parsing fails with a
   [FormatException] whose message includes **hints** (algorithm ids, *build*
   *path* for `odbc_engine`, pointer to

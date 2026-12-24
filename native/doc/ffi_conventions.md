@@ -1,45 +1,41 @@
-# Convencoes FFI (Fase 1)
+# Convenções da FFI
 
-Documento que define padroes para a API C ABI `odbc_*`.
+Consulte o [índice de símbolos](../../doc/API_SURFACE.md#1-ffi--superfície-c-abi)
+para localizar a função e o [guia de chamadas](ffi_api.md) para a sequência de uso.
+Cada operação define o significado do retorno.
 
-## Codigos de retorno
+## Códigos de retorno
 
-| Codigo | Significado | Quando usar |
-|--------|-------------|-------------|
-| `0` | Sucesso | Operacao concluida com sucesso |
-| `-1` | Erro geral | Ponteiro invalido, lock falhou, ID inexistente, erro de execucao |
-| `-2` | Buffer insuficiente | `out_buffer` menor que dados a escrever |
-| `1` | Sem dados / nao aplicavel | Ex.: `odbc_get_structured_error` quando nao ha erro estruturado |
-
-### Funcoes que retornam ID (conn_id, stmt_id, stream_id, etc.)
-
-- **Sucesso**: retorna ID > 0
-- **Falha**: retorna 0
+| Operação | Como interpretar |
+| --- | --- |
+| Criação de um handle | Um ID positivo identifica o recurso. Zero indica falha de criação. |
+| Cópia via `write_ffi_output_buffer` | `0` indica sucesso, `-1` indica erro e `-2` indica capacidade insuficiente. |
+| Leitura de diagnóstico estruturado | `1` pode indicar ausência de diagnóstico. |
+| `odbc_async_poll` | `0` confirma a consulta de estado. Leia `out_status` para saber se a operação terminou, falhou ou foi cancelada. |
+| Commit ou rollback local | `0` consome o handle com sucesso. `1` indica falha terminal. `2` mantém o handle ocupado. [Contrato de conclusão](ffi_api.md#odbc_transaction_committxn_id---int). |
 
 ## Contrato de `out_written`
 
-Para funcoes com parametro `out_written: *mut c_uint`:
+No [escritor de saída compartilhado](../odbc_engine/src/ffi/global_state.rs),
+o sucesso informa quantos bytes foram copiados. Com capacidade insuficiente,
+`set_out_written_needed` informa o tamanho necessário. Um ponteiro inválido
+pode encerrar a chamada antes da escrita. Inicialize o campo a cada chamada
+e use o comprimento conforme o status da função.
 
-- **Sucesso (retorno 0)**: `*out_written` = numero de bytes escritos em `out_buffer`
-- **Erro (retorno != 0)**: `*out_written` = 0 (quando ponteiro valido)
-- **Ponteiro nulo**: funcao retorna -1 sem escrever; caller nao deve dereferenciar
+Antes de repetir uma operação após `-2`, confirme se a função permite reler
+o resultado. Um buffer pequeno não comprova que o banco deixou de executar
+o SQL.
 
-## Geracao de IDs
+## Geração de IDs
 
-- **Estrategia padronizada**: todos os IDs usam `wrapping_add(1)` para evitar panic em overflow
-- **Colisao**: ao alocar ID na camada FFI (`GlobalState`), verificar se ja existe no mapa; se existir, incrementar ate achar livre (max tentativas: 1000)
-- **Colisao em `HandleManager`**: connection IDs tambem verificam colisao com max tentativas de 1000
-- **IDs iniciais**:
-  - `conn_id`: 1 (gerenciado por `HandleManager`)
-  - `stmt_id`: 1
-  - `stream_id`: 1
-  - `pool_id`: 1
-  - `pooled_conn_id`: 1_000_000 (espaco separado para evitar colisao com conn_id)
-  - `txn_id`: 1
-- **Invariante**: ID 0 e sempre invalido/reservado para indicar falha de alocacao
+Trate cada ID como opaco e vinculado ao recurso de origem. Os
+[registros de estado](../odbc_engine/src/ffi/state/) gerenciam a alocação
+e a validade dos handles. Consulte o [registro de pools](../odbc_engine/src/ffi/state/pools.rs)
+para a reserva de conexões e a verificação de colisões.
 
-## Validacao de ponteiros
+## Validação de ponteiros
 
-- Antes de dereferenciar: checar `ptr.is_null()`
-- Para `out_written`: checar `out_written.is_null()` antes de escrever
-- Para buffers de saida: checar `buffer_len == 0` quando aplicavel
+As responsabilidades do chamador e os limites das verificações de ponteiros
+estão nas [regras de FFI](../../.cursor/rules/rust_ffi.mdc). Para liberação,
+distinga [buffers de resultados](zero_copy_ffi_evaluation.md) de
+[buffers descomprimidos pelo Rust](../odbc_engine/src/ffi/columnar_decompress.rs).

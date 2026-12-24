@@ -28,67 +28,21 @@ alwaysApply: false
 
 ## Performance Evidence
 
-- Every claimed performance improvement requires correctness tests and a
-  reproducible before/after benchmark of the affected path. Keep the benchmark
-  in the repository so the comparison can be repeated.
-- Compare an identified baseline and candidate with identical benchmark code,
-  inputs, build profile, features, toolchain, and environment. Measure optimized
-  builds; disclose any unavoidable differences that limit comparability.
-- Exercise representative valid inputs, including small and large workloads
-  and relevant variants such as compression. Check affected neighboring paths
-  and previously optimized cases for regressions, not only the best case.
-- Validate outputs outside timed sections and prevent unused work from being
-  optimized away. Use warm-up and repeated samples; do not run competing
-  benchmarks concurrently on the same machine.
-- Report the metric and units, baseline and candidate values, relative change,
-  sample count, variability or confidence interval, and reproduction commands.
-  Do not claim a gain from a single timing or a difference within measurement
-  noise; mark inconclusive measurements as inconclusive.
-- Investigate measured regressions and resolve them or disclose the trade-off
-  before declaring the improvement complete. Benchmarks do not replace tests,
-  and correctness tests alone do not prove speed or memory improvements.
-- Keep timing-sensitive measurements separate from deterministic correctness
-  tests; use the repository's performance guards where appropriate.
+For speed or memory claims, also apply `performance.mdc`. Keep reproducible
+before/after benchmarks separate from correctness tests.
 
-## Structure
+## Test design
 
-- Mirror Dart production folders in `test/`; use Rust inline unit tests and
-  crate integration tests as described in `rust_testing.mdc`.
-- Group tests by observable behavior, not by private implementation details.
-- Keep test file names predictable and easy to map back to source files.
-
-## Test Design
-
-- Follow AAA: Arrange, Act, Assert.
-- Keep tests deterministic and isolated.
-- Use descriptive names: `should_<behavior>_when_<condition>`.
-- Validate behavior, not implementation details.
-- Keep assertions close to the behavior they validate.
-
-## Test Levels
-
-- Unit tests validate small pure rules, mappers, entities, helpers, and typed
-  errors.
-- Service or component tests validate collaboration between nearby parts such as
-  service and repository boundaries.
-- Integration tests validate real contracts with FFI, native code, assets, or
-  environment-dependent resources.
-- E2E tests validate live database or driver behavior under controlled external
-  configuration.
-
-## Mocks and Fakes
-
-- Mock external boundaries only, such as DB, FFI, process, network, or platform
-  dependencies.
-- Prefer real domain entities and value objects in unit tests.
-- Use fakes when behavior matters more than interaction verification.
-- Do not mock pure logic without a concrete reason.
-
-## Failure Paths
-
-- Prioritize critical paths and error handling.
-- Cover boundary conditions and null or empty inputs.
-- Validate expected failure behavior, not just that "an error happened."
+- Mirror Dart production paths in `test/`. For Rust use inline unit tests and
+  crate integration tests per `rust_testing.mdc`.
+- Choose the simplest level that proves behavior. Use unit tests for pure
+  logic and typed errors, service tests for collaboration, integration tests
+  for real FFI or asset contracts, and controlled E2E for live drivers.
+- Group by observable behavior. Arrange, act and assert one contract per
+  deterministic, isolated test. Name it `should_<behavior>_when_<condition>`.
+  Assert specific failures, including null, empty and boundary cases.
+- Mock external boundaries only (DB, FFI, platform, network or process).
+  Prefer real domain values and fakes for behavior.
 
 ## Confirmed Bug Regression
 
@@ -114,16 +68,3 @@ alwaysApply: false
   report missing prerequisites as failed or blocked validation, not success.
 - Do not convert assertion failures into skips or weaken assertions to pass.
 - Keep helpers for env loading and test setup centralized.
-
-## Review Checklist
-
-- [ ] Tests mirror the relevant source structure.
-- [ ] Each test covers one observable behavior contract.
-- [ ] External dependencies are isolated correctly.
-- [ ] Critical and error paths are covered.
-- [ ] The simplest test level that proves the behavior was chosen.
-- [ ] Environment-dependent tests fail or skip clearly.
-- [ ] Every confirmed bug fixed in the change has a regression test.
-- [ ] Each improvement has targeted correctness or behavior-preservation evidence.
-- [ ] Performance claims have reproducible before/after benchmark evidence.
-- [ ] Review scope, results, and validation gaps are reported accurately.

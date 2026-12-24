@@ -1,6 +1,7 @@
 # Driver Capabilities Matrix
 
-> **Last updated for:** v4.5.1 — `doc/CAPABILITIES_v3.md` is the canonical reference for engine capabilities, plugin traits and the capability × engine matrix. For the FFI surface see [API_SURFACE.md](API_SURFACE.md); for type mapping see [notes/TYPE_MAPPING.md](notes/TYPE_MAPPING.md).
+For implementation and tests by engine, see [drivers and writes](Features/drivers.md).
+For ABI names, see [API_SURFACE.md](API_SURFACE.md).
 
 **Owns:** delivered engine capability claims, plugin trait coverage and the
 capability x engine matrix. Wire/type details belong in
@@ -9,20 +10,20 @@ work belongs in [`doc/Features/PENDING_IMPLEMENTATIONS.md`](Features/PENDING_IMP
 
 Driver-specific behaviour is grouped into seven opt-in
 **capability traits** (introduced in v3.0.0, extended through v3.5.x). Each plugin implements only what makes sense for its
-engine; the runtime resolves the trait via `[PluginRegistry](../native/odbc_engine/src/plugins/registry.rs)`
+engine; the runtime resolves the trait via [PluginRegistry](../native/odbc_engine/src/plugins/registry.rs)
 or directly through the per-plugin module.
 
 ## Traits
 
 | Trait                | File                                                                                                             | Purpose                                                     |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `BulkLoader`         | `[plugins/capabilities/bulk_loader.rs](../native/odbc_engine/src/plugins/capabilities/bulk_loader.rs)`           | Native bulk insert path (BCP, COPY, LOAD DATA, direct path) |
-| `Upsertable`         | `[plugins/capabilities/upsert.rs](../native/odbc_engine/src/plugins/capabilities/upsert.rs)`                     | Build dialect-specific UPSERT SQL                           |
-| `Returnable`         | `[plugins/capabilities/returning.rs](../native/odbc_engine/src/plugins/capabilities/returning.rs)`               | Append RETURNING / OUTPUT clause                            |
-| `TypeCatalog`        | `[plugins/capabilities/type_catalog.rs](../native/odbc_engine/src/plugins/capabilities/type_catalog.rs)`         | Extended type mapping using DBMS-specific TYPE_NAME         |
-| `IdentifierQuoter`   | `[plugins/capabilities/quoter.rs](../native/odbc_engine/src/plugins/capabilities/quoter.rs)`                     | Per-driver identifier quoting style                         |
-| `CatalogProvider`    | `[plugins/capabilities/catalog_provider.rs](../native/odbc_engine/src/plugins/capabilities/catalog_provider.rs)` | Dialect-specific schema introspection                       |
-| `SessionInitializer` | `[plugins/capabilities/session_init.rs](../native/odbc_engine/src/plugins/capabilities/session_init.rs)`         | Post-connect setup statements                               |
+| `BulkLoader`         | [plugins/capabilities/bulk_loader.rs](../native/odbc_engine/src/plugins/capabilities/bulk_loader.rs)           | Native bulk insert path (BCP, COPY, LOAD DATA, direct path) |
+| `Upsertable`         | [plugins/capabilities/upsert.rs](../native/odbc_engine/src/plugins/capabilities/upsert.rs)                     | Build dialect-specific UPSERT SQL                           |
+| `Returnable`         | [plugins/capabilities/returning.rs](../native/odbc_engine/src/plugins/capabilities/returning.rs)               | Append RETURNING / OUTPUT clause                            |
+| `TypeCatalog`        | [plugins/capabilities/type_catalog.rs](../native/odbc_engine/src/plugins/capabilities/type_catalog.rs)         | Extended type mapping using DBMS-specific TYPE_NAME         |
+| `IdentifierQuoter`   | [plugins/capabilities/quoter.rs](../native/odbc_engine/src/plugins/capabilities/quoter.rs)                     | Per-driver identifier quoting style                         |
+| `CatalogProvider`    | [plugins/capabilities/catalog_provider.rs](../native/odbc_engine/src/plugins/capabilities/catalog_provider.rs) | Dialect-specific schema introspection                       |
+| `SessionInitializer` | [plugins/capabilities/session_init.rs](../native/odbc_engine/src/plugins/capabilities/session_init.rs)         | Post-connect setup statements                               |
 
 ## Compatibility matrix
 
@@ -156,8 +157,9 @@ final stmts = features.getSessionInitSql(
 
 ## Dart — `SqlDataType` kinds and directional parameters
 
-- **30** `SqlDataType` _kind_ strings shipped in `lib/infrastructure/native/protocol/param_value.dart` (the v3.x scalar/semantic typed-parameter design target is complete, including `geometry`, `intervalYearToMonth`, `xml` / `xml_validated`, and `json` / `json_validated`). See
-  `doc/notes/TYPE_MAPPING.md` §1.3 for the full table.
+- [`SqlDataType` input options](notes/TYPE_MAPPING.md#13-optional-explicit-sql-typing-sqldatatype)
+  include validated JSON and XML. Check [directional support](notes/TYPE_MAPPING.md#312-directional-capability-matrix-canonical)
+  separately for output and cursor parameters.
 - **Directional API:** `ParamDirection`, `DirectedParam` — DRT1 / `OUT1` and
   engine bind for **scalar** `OUT` / `INOUT` (see `TYPE_MAPPING` §3.1);
   `paramValuesFromDirected` remains input-only. **Multi-result + OUT1:** when
@@ -169,7 +171,7 @@ final stmts = features.getSessionInitSql(
   `more_results`; see `TYPE_MAPPING` §3.1.1, `ref_cursor_oracle`); other drivers
   return `ref_cursor_out_oracle_only` when `RefCursorOut` is used.
   The canonical shape-by-direction matrix is `TYPE_MAPPING` §3.1.2.
-- **Columnar v2 (results):** public parameterized query APIs expose
-  `ResultEncoding.columnar` and `ResultEncoding.columnarCompressed`; Dart
-  decodes v2 and compressed v2 through `odbc_columnar_decompress`. Row-major v1
-  remains the default until a workload opts in and benchmarks it.
+- **Columnar v2 (results)** supports `ResultEncoding.columnar` and
+  `ResultEncoding.columnarCompressed` for typed columnar reads. Compressed
+  blocks use `odbc_columnar_decompress`. [Row-shaped queries](../lib/domain/entities/result_encoding.dart)
+  use row-major wire regardless of the [usage profile](PERFORMANCE.md#recommended-usage-profiles-dart).

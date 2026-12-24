@@ -1,11 +1,11 @@
 # Columnar protocol v2 — design sketch
 
-> **Status (2026-08-15, package `4.5.1`):** row-major v1 remains the default, but
-> public parameterized query paths can opt into **columnar v2** with
-> `ResultEncoding.columnar` or `ResultEncoding.columnarCompressed`. The Rust
+> Row-shaped `QueryResult` APIs use [row-major wire](../../lib/domain/entities/result_encoding.dart)
+> even when a profile recommends columnar. Use `executeQueryColumnar*` or
+> `streamQueryColumnar*` for typed results. The Rust
 > engine emits v2 when the execution pipeline is built with
 > `ExecutionEngine::with_columnar` / `use_columnar: true` — see
-> `native/odbc_engine/src/engine/core/execution_engine.rs` and
+> [execution module](../../native/odbc_engine/src/engine/core/execution/mod.rs) and
 > `native/odbc_engine/src/protocol/columnar_encoder.rs` (`ColumnarEncoder`).
 > The Dart side decodes v2 in `binary_protocol_columnar.dart`
 > (`parseColumnarV2ToRowBuffer` for row materialization;
@@ -63,7 +63,7 @@ Per column then follows:
 - `u8` compressed flag; if `1`, an extra `u8` compression algorithm id
 - `u32` data size; then that many bytes of (possibly compressed) column data
 
-Production decode lives in `lib/.../binary_protocol_columnar.dart` (invoked from
+Production decode lives in [binary_protocol_columnar.dart](../../lib/infrastructure/native/protocol/binary_protocol_columnar.dart) (invoked from
 `BinaryProtocolParser` in `binary_protocol.dart`) into the same
 `ParsedRowBuffer` / row lists as v1, or into `TypedColumnarResult` on the
 direct path. The historical `ColumnarProtocolParser` sketch below (§Original

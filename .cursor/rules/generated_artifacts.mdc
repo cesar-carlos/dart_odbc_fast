@@ -1,6 +1,6 @@
 ---
 description: Generated binding, header, artifact, and build-output rules
-globs: ["**/*.g.dart", "**/*.freezed.dart", "lib/**/*.dart", "native/**/*.rs", "native/**/*.h", "native/**/*.def", "native/**/cbindgen.toml", "tool/ffigen.dart", "tool/generate_bindings.dart", "tool/check_ffi_exports.dart", "ffigen.yaml", "hook/**/*.dart"]
+globs: ["**/*.g.dart", "**/*.freezed.dart", "lib/infrastructure/native/bindings/*.dart", "native/**/src/ffi/**/*.rs", "native/**/src/observability/telemetry/mod.rs", "native/**/build.rs", "native/**/*.h", "native/**/*.def", "native/**/cbindgen.toml", "tool/ffigen.dart", "tool/generate_bindings.dart", "tool/check_ffi_exports.dart", "ffigen.yaml", "hook/**/*.dart"]
 alwaysApply: false
 ---
 

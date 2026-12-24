@@ -1,6 +1,5 @@
 ---
 paths:
-  - "lib/**/*.dart"
   - "lib/page/**/*.dart"
   - "lib/presentation/**/*.dart"
 ---

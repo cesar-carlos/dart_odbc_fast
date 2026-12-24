@@ -3,6 +3,10 @@
 Start with the [package quick start](../README.md#quick-start-high-level-service)
 for a first query or choose a [runnable example](../example/README.md) by workload.
 
+For a code change, use the **[implementation index](Features/README.md)**.
+Choose one area and the test closest to the behavior. For unfinished work,
+check the [backlog](Features/PENDING_IMPLEMENTATIONS.md) by topic.
+
 ## Core
 
 | Document | Owns |
@@ -13,13 +17,6 @@ for a first query or choose a [runnable example](../example/README.md) by worklo
 | [BUILD.md](BUILD.md) | Build prerequisites, scripts, related-doc links |
 | [TESTING.md](TESTING.md) | Test scopes and canonical opt-in env flags |
 | [PERFORMANCE.md](PERFORMANCE.md) | Row and columnar reads, usage profiles, concurrency and reproducible benchmarks |
-
-## Features & backlog
-
-| Document | Owns |
-| -------- | ---- |
-| [Features/README.md](Features/README.md) | Feature-doc index + release checklist |
-| [Features/PENDING_IMPLEMENTATIONS.md](Features/PENDING_IMPLEMENTATIONS.md) | **SoT** for open / deferred product work |
 
 ## Notes (contracts & deep dives)
 
@@ -37,7 +34,7 @@ for a first query or choose a [runnable example](../example/README.md) by worklo
 | [development/docker-test-stack.md](development/docker-test-stack.md) | Docker compose / multi-engine test stack |
 | [development/RUST_REVIEW_INVENTORY.md](development/RUST_REVIEW_INVENTORY.md) | Rust module inventory, review evidence, status and defensible review percentages |
 | [development/msdtc-recovery.md](development/msdtc-recovery.md) | MSDTC recovery runbook |
-| [version/](version/) | Versioning strategy, quick reference, release automation |
+| [Versioning](version/VERSIONING_STRATEGY.md) | [Quick reference](version/VERSIONING_QUICK_REFERENCE.md), [release automation](version/RELEASE_AUTOMATION.md), [changelog template](version/CHANGELOG_TEMPLATE.md) |
 
 ## Also see
 
