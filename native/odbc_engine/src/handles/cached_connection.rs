@@ -13,7 +13,9 @@
 //! This approach uses a trait object to execute statements without exposing
 //! the underlying borrow lifetime.
 
-use crate::engine::core::execution::result_encoding::encode_optional_cursor_with_encoding_into;
+use crate::engine::core::execution::result_encoding::{
+    encode_optional_cursor_with_encoding_into, ResultSink,
+};
 use crate::engine::query::ResultEncoding;
 use crate::error::{OdbcError, Result};
 #[cfg(feature = "statement-handle-reuse")]
@@ -54,6 +56,7 @@ const DEFAULT_STMT_CACHE_SIZE: usize = 32;
 /// [`OwnedPreparedStatement::from_borrowed`] safety contract relies on
 /// — never reorder these fields.
 pub struct CachedConnection {
+    pub(crate) native_types: bool,
     #[cfg(feature = "statement-handle-reuse")]
     stmt_cache: LruCache<String, OwnedPreparedStatement>,
     #[cfg(feature = "statement-handle-reuse")]
@@ -76,11 +79,16 @@ pub struct CachedConnection {
 }
 
 impl CachedConnection {
+    pub(crate) fn numeric_scope(&self) -> crate::protocol::types::NumericScope {
+        crate::protocol::types::NumericScope::enter(self.native_types)
+    }
+
     /// Create a new cached connection. When feature is off, cache is unused.
     #[cfg(not(feature = "statement-handle-reuse"))]
     pub fn new(conn: Connection<'static>) -> Self {
         Self {
             conn,
+            native_types: false,
             engine_id: OnceLock::new(),
             session_lock_timeout_dirty: AtomicBool::new(false),
             session_isolation_dirty: AtomicBool::new(false),
@@ -99,6 +107,7 @@ impl CachedConnection {
             stmt_cache: LruCache::new(cap),
             txn_cursor_behavior: None,
             conn,
+            native_types: false,
             engine_id: OnceLock::new(),
             session_lock_timeout_dirty: AtomicBool::new(false),
             session_isolation_dirty: AtomicBool::new(false),
@@ -288,11 +297,21 @@ impl CachedConnection {
         fetch_size: Option<u32>,
     ) -> Result<Vec<u8>> {
         let mut output = Vec::new();
-        self.execute_with_encoding_into(sql, encoding, fetch_size, &mut output)?;
+        self.execute_with_encoding_sink(sql, encoding, fetch_size, &mut output)?;
         Ok(output)
     }
 
     pub fn execute_with_encoding_into<W: Write>(
+        &mut self,
+        sql: &str,
+        encoding: ResultEncoding,
+        fetch_size: Option<u32>,
+        writer: &mut W,
+    ) -> Result<()> {
+        self.execute_with_encoding_sink(sql, encoding, fetch_size, &mut &mut *writer)
+    }
+
+    fn execute_with_encoding_sink<W: ResultSink>(
         &mut self,
         sql: &str,
         encoding: ResultEncoding,
@@ -345,11 +364,28 @@ impl CachedConnection {
         fetch_size: Option<u32>,
     ) -> Result<Vec<u8>> {
         let mut output = Vec::new();
-        self.execute_with_params_and_encoding_into(sql, params, encoding, fetch_size, &mut output)?;
+        self.execute_with_params_and_encoding_sink(sql, params, encoding, fetch_size, &mut output)?;
         Ok(output)
     }
 
     pub fn execute_with_params_and_encoding_into<W: Write>(
+        &mut self,
+        sql: &str,
+        params: &[ParamValue],
+        encoding: ResultEncoding,
+        fetch_size: Option<u32>,
+        writer: &mut W,
+    ) -> Result<()> {
+        self.execute_with_params_and_encoding_sink(
+            sql,
+            params,
+            encoding,
+            fetch_size,
+            &mut &mut *writer,
+        )
+    }
+
+    fn execute_with_params_and_encoding_sink<W: ResultSink>(
         &mut self,
         sql: &str,
         params: &[ParamValue],
@@ -379,7 +415,7 @@ impl CachedConnection {
         fetch_size: Option<u32>,
     ) -> Result<Vec<u8>> {
         let mut output = Vec::new();
-        self.try_execute_param_buffer_with_encoding_into(
+        self.try_execute_param_buffer_with_encoding_sink(
             sql,
             param_bytes,
             encoding,
@@ -397,11 +433,28 @@ impl CachedConnection {
         fetch_size: Option<u32>,
         writer: &mut W,
     ) -> Result<()> {
+        self.try_execute_param_buffer_with_encoding_sink(
+            sql,
+            param_bytes,
+            encoding,
+            fetch_size,
+            &mut &mut *writer,
+        )
+    }
+
+    fn try_execute_param_buffer_with_encoding_sink<W: ResultSink>(
+        &mut self,
+        sql: &str,
+        param_bytes: &[u8],
+        encoding: ResultEncoding,
+        fetch_size: Option<u32>,
+        writer: &mut W,
+    ) -> Result<()> {
         self.ensure_usable()?;
         let list = deserialize_param_buffer(param_bytes)?;
         if let ParamList::Legacy(params) = &list {
             if params.is_empty() {
-                return self.execute_with_encoding_into(sql, encoding, fetch_size, writer);
+                return self.execute_with_encoding_sink(sql, encoding, fetch_size, writer);
             }
             if let Some(inputs) = prepared_params_for_cache(params)? {
                 let prepared_params =
@@ -427,7 +480,7 @@ impl CachedConnection {
         })
     }
 
-    fn execute_with_prepared_params_into<W: Write>(
+    fn execute_with_prepared_params_into<W: ResultSink>(
         &mut self,
         sql: &str,
         params: &[Box<dyn InputParameter>],
@@ -449,7 +502,7 @@ impl CachedConnection {
     }
 
     #[cfg(feature = "statement-handle-reuse")]
-    fn execute_query_with_reuse_into<W: Write>(
+    fn execute_query_with_reuse_into<W: ResultSink>(
         &mut self,
         sql: &str,
         encoding: ResultEncoding,
@@ -638,7 +691,7 @@ impl Drop for CachedConnection {
     }
 }
 
-fn execute_stmt_into_writer<S, W: Write>(
+fn execute_stmt_into_writer<S, W: ResultSink>(
     stmt: &mut Prepared<S>,
     encoding: ResultEncoding,
     fetch_size: Option<u32>,
@@ -651,7 +704,7 @@ where
     encode_optional_cursor_with_encoding_into(cursor, encoding, None, fetch_size, writer)
 }
 
-fn execute_prepared_params_into<S, W: Write>(
+fn execute_prepared_params_into<S, W: ResultSink>(
     stmt: &mut Prepared<S>,
     parameters: &[Box<dyn InputParameter>],
     encoding: ResultEncoding,

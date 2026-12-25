@@ -6,6 +6,30 @@ import 'package:odbc_fast/infrastructure/native/protocol/odbc_type.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/protocol_ascii_parse.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/protocol_byte_accumulator.dart';
 
+// Reuse only a successful parse from this column and frame. Preserve the
+// local offset selected by Dart for that second, even before the epoch.
+DateTime? reuseTemporalCell(
+  Uint8List bytes,
+  Uint8List previous,
+  DateTime time,
+) {
+  if (bytes.length != previous.length || bytes.length > 32) return null;
+  for (var i = 0; i < bytes.length; i++) {
+    if (bytes[i] == previous[i]) continue;
+    if (i < 20 || time.isUtc || !isBlockTimestamp(bytes)) return null;
+    final micros = blockMicroseconds(bytes);
+    final oldMicros = blockMicroseconds(previous);
+    if (micros == null || oldMicros == null) return null;
+    return DateTime.fromMicrosecondsSinceEpoch(
+      time.microsecondsSinceEpoch - oldMicros + micros,
+    );
+  }
+  return DateTime.fromMicrosecondsSinceEpoch(
+    time.microsecondsSinceEpoch,
+    isUtc: time.isUtc,
+  );
+}
+
 /// Active lazy-string mode for the current parse call.
 bool binaryProtocolLazyStringsActive = false;
 
@@ -40,6 +64,9 @@ Object? decodeProtocolCell(Uint8List data, int odbcType) {
     return decodeProtocolText(data);
   }
   if (type == OdbcType.float || type == OdbcType.doublePrecision) {
+    if (data.length == 9 && data[0] == 0xff) {
+      return ByteData.sublistView(data).getFloat64(1, Endian.little);
+    }
     // Dual-support: prefer ASCII float text (incl. "Infinity"/"NaN"), then
     // 8-byte LE IEEE-754 from native cell_reader / block_fetch.
     final parsed = tryParseAsciiFloat64(data);

@@ -48,6 +48,11 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
     columnTypes[i] = OdbcType.fromDiscriminant(odbcType);
   }
 
+  // Retain only short, successfully decoded values in this frame.
+  final temporal = columnTypes
+      .any((type) => type == OdbcType.timestamp || type == OdbcType.date);
+  final previous =
+      temporal ? List<(Uint8List, DateTime)?>.filled(columnCount, null) : null;
   final rows = List<List<dynamic>>.generate(
     rowCount,
     (_) => List<dynamic>.filled(columnCount, null),
@@ -72,7 +77,23 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
           }
         } else {
           final cellBytes = reader.readBytes(cellLen);
-          rows[r][c] = decodeProtocolCell(cellBytes, columns[c].odbcType);
+          if (previous != null &&
+              (type == OdbcType.timestamp || type == OdbcType.date) &&
+              cellLen <= 32) {
+            final last = previous[c];
+            if (last != null) {
+              final cached = reuseTemporalCell(cellBytes, last.$1, last.$2);
+              if (cached != null) {
+                rows[r][c] = cached;
+                continue;
+              }
+            }
+            final value = decodeProtocolCell(cellBytes, columns[c].odbcType);
+            if (value is DateTime) previous[c] = (cellBytes, value);
+            rows[r][c] = value;
+          } else {
+            rows[r][c] = decodeProtocolCell(cellBytes, columns[c].odbcType);
+          }
         }
       }
     }

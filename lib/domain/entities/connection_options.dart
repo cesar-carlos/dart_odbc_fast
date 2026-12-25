@@ -56,6 +56,7 @@ class ConnectionOptions {
     this.reconnectBackoff,
     this.slowQueryThreshold,
     this.lazyStrings = false,
+    this.nativeTypes = false,
   });
 
   /// Preset timeouts and reconnect policy for a usage profile.
@@ -148,6 +149,10 @@ class ConnectionOptions {
   /// [LazyString] instead of eagerly decoded. Opt-in for workloads that
   /// inspect only a subset of string columns.
   final bool lazyStrings;
+
+  /// Request binary double and bool results for REAL/FLOAT/DOUBLE and BIT.
+  /// Requires a compatible engine. Defaults to legacy text and integer types.
+  final bool nativeTypes;
 
   /// Effective login timeout in milliseconds:
   /// [loginTimeout] ?? [connectionTimeout], or 0 if neither is set.

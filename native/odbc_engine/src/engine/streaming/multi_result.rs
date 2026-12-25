@@ -550,6 +550,7 @@ fn spawn_multi_stream_worker(
                 ));
                 return;
             };
+            let _numeric = conn_guard.numeric_scope();
             let mut on_item = |framed: Vec<u8>| -> Result<()> {
                 tx.send(BatchedMessage::Batch(framed))
                     .map_err(|e| OdbcError::InternalError(e.to_string()))

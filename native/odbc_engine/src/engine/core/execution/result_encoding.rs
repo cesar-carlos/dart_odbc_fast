@@ -28,6 +28,34 @@ pub(crate) fn fetch_size_from_wire(fetch_size: u32) -> Option<u32> {
     }
 }
 
+/// Owned result vectors can reserve the final size and encode directly.
+/// Borrowed writers retain capped FFI and spill behavior.
+pub(crate) trait ResultSink: Write {
+    fn rows(&mut self, rows: &RowBuffer) -> Result<()>;
+    fn encoded(&mut self, data: Vec<u8>) -> Result<()> {
+        self.write_all(&data)
+            .map_err(|err| OdbcError::InternalError(format!("result write failed: {err}")))
+    }
+}
+impl ResultSink for Vec<u8> {
+    fn rows(&mut self, rows: &RowBuffer) -> Result<()> {
+        RowBufferEncoder::encode_result_into(rows, self)
+    }
+    fn encoded(&mut self, data: Vec<u8>) -> Result<()> {
+        if self.is_empty() {
+            *self = data;
+        } else {
+            self.extend_from_slice(&data);
+        }
+        Ok(())
+    }
+}
+impl<W: Write> ResultSink for &mut W {
+    fn rows(&mut self, rows: &RowBuffer) -> Result<()> {
+        RowBufferEncoder::encode_to_writer_result(rows, self)
+    }
+}
+
 /// Shared cursor drain + encode used by [`CachedConnection`] and
 /// [`ExecutionEngine`]. When `plugin` is `None`, column types are mapped via
 /// [`OdbcType::from_odbc_sql_type`] (no driver-plugin overrides).
@@ -55,7 +83,7 @@ pub(crate) fn encode_optional_cursor_with_encoding_into<C, W>(
 ) -> Result<()>
 where
     C: Cursor + ResultSetMetadata,
-    W: Write,
+    W: ResultSink,
 {
     let use_columnar = encoding.use_columnar();
     let use_compression = encoding.use_compression();
@@ -92,17 +120,15 @@ where
                             odbc_type: c.odbc_type,
                         })
                         .collect();
-                let (_cursor, v2) = crate::engine::core::columnar_fetch::fetch_columnar_into(
+                let (_cursor, encoded) = crate::engine::core::columnar_fetch::fetch_encoded(
                     cursor,
                     column_metas,
                     &column_types,
                     descs,
                     batch_size,
+                    use_compression,
                 )?;
-                let encoded = ColumnarEncoder::encode(&v2, use_compression)?;
-                writer.write_all(&encoded).map_err(|err| {
-                    OdbcError::InternalError(format!("columnar encode write failed: {err}"))
-                })?;
+                writer.encoded(encoded)?;
                 return Ok(());
             }
         }
@@ -167,7 +193,7 @@ pub(crate) fn encode_query_result_payload(
     Ok(output)
 }
 
-pub(crate) fn encode_query_result_payload_into<W: Write>(
+pub(crate) fn encode_query_result_payload_into<W: ResultSink>(
     row_buffer: RowBuffer,
     use_columnar: bool,
     use_compression: bool,
@@ -176,12 +202,10 @@ pub(crate) fn encode_query_result_payload_into<W: Write>(
     if use_columnar {
         let columnar_buffer = row_buffer_to_columnar(row_buffer)?;
         let encoded = ColumnarEncoder::encode(&columnar_buffer, use_compression)?;
-        writer.write_all(&encoded).map_err(|err| {
-            OdbcError::InternalError(format!("columnar encode write failed: {err}"))
-        })?;
+        writer.encoded(encoded)?;
         Ok(())
     } else {
-        RowBufferEncoder::encode_to_writer_result(&row_buffer, writer)
+        writer.rows(&row_buffer)
     }
 }
 
@@ -238,7 +262,13 @@ impl ExecutionEngine {
         } else {
             ResultEncoding::RowMajor
         };
-        encode_optional_cursor_with_encoding_into(cursor, encoding, plugin, fetch_size, writer)
+        encode_optional_cursor_with_encoding_into(
+            cursor,
+            encoding,
+            plugin,
+            fetch_size,
+            &mut &mut *writer,
+        )
     }
 
     /// Same as [`Self::encode_cursor`], but always row-major v1 (required
@@ -300,15 +330,14 @@ impl ExecutionEngine {
                                 odbc_type: c.odbc_type,
                             })
                             .collect();
-                    let (cursor, v2) = crate::engine::core::columnar_fetch::fetch_columnar_into(
+                    let (cursor, encoded) = crate::engine::core::columnar_fetch::fetch_encoded(
                         cursor,
                         column_metas,
                         &column_types,
                         descs,
                         resolve_batch_size(fetch_size),
+                        self.use_compression,
                     )?;
-                    let encoded =
-                        crate::protocol::ColumnarEncoder::encode(&v2, self.use_compression)?;
                     return Ok((encoded, cursor));
                 }
             }
@@ -343,6 +372,28 @@ impl ExecutionEngine {
 #[cfg(test)]
 mod batch_size_tests {
     use super::{fetch_size_from_wire, resolve_batch_size};
+
+    #[test]
+    fn should_preserve_writer_bytes_and_append_when_encoding_owned_results() {
+        use super::{OdbcType, ResultSink, RowBuffer};
+        let mut rows = RowBuffer::new();
+        rows.add_column("city".into(), OdbcType::Varchar);
+        rows.add_row_vecs(vec![Some("São Paulo".as_bytes().to_vec())]);
+        rows.add_row_vecs(vec![None]);
+        let mut direct = vec![11, 22];
+        let mut writer = direct.clone();
+        direct.rows(&rows).unwrap();
+        ResultSink::rows(&mut &mut writer, &rows).unwrap();
+        assert_eq!(direct, writer);
+        assert_eq!(&direct[..2], &[11, 22]);
+        let mut owned = Vec::new();
+        let ptr = writer.as_ptr();
+        owned.encoded(writer).unwrap();
+        assert_eq!(owned.as_ptr(), ptr);
+        owned.encoded(vec![33]).unwrap();
+        direct.push(33);
+        assert_eq!(owned, direct);
+    }
 
     #[test]
     fn explicit_fetch_size_overrides_process_default() {

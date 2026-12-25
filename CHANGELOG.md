@@ -7,6 +7,42 @@ Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-25
+
+### Added
+
+- Opt into binary numeric results on regular connections with
+  `ConnectionOptions(nativeTypes: true)`. FLOAT, DOUBLE and REAL return
+  `double` and BIT returns `bool`. Legacy defaults and DECIMAL stay unchanged.
+  An older engine rejects the opt-in before running a query.
+
+### Changed
+
+- Allow native builds with `code_assets` 2.x while keeping support for
+  `code_assets` 1.2.1.
+
+### Fixed
+
+- Keep a cancelled or consumed request terminal when its database worker
+  finishes late.
+
+### Performance
+
+- Wake asynchronous queries through a Dart port when the engine supports
+  notifications. Polling remains available for older engines and lost notices.
+- Reuse repeated dates and timestamps within each result column. When
+  only the microseconds change, reuse the decoded second in both row and
+  typed columnar results.
+- Decode tagged doubles, BIT cells and short decimal float text directly
+  from column buffers. Preserve the legacy numeric formats and precision.
+- Use the column type directly for VARCHAR and NVARCHAR decoding. Reduce
+  UTF-16 conversion overhead for mixed Unicode text in columnar fetches,
+  including compressed and streaming results.
+- Encode owned row results directly into vectors and pack columnar batches
+  into contiguous buffers, including compressed and streaming results.
+- See [measurements and workload limits](doc/PERFORMANCE.md) for timings,
+  memory use and controls.
+
 ## [5.0.8] - 2026-12-24
 
 ### Fixed
@@ -678,7 +714,8 @@ no intended behaviour change.
 - **ABI regression** — `abi_test.rs` pins `FfiError` layout, documented negative codes, `ParamDirection` `repr(u8)`, and MULT header constants.
 - **Dart tests** — `mock_odbc_repository`, `i_query_service_extension_test`, `odbc_service_run_in_xa_transaction_test`, and `query_result_test` updated for typed-parameter APIs and `QueryResultAccess`.
 
-[Unreleased]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.8...HEAD
+[Unreleased]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.1.0...HEAD
+[5.1.0]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.8...v5.1.0
 [5.0.8]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.7...v5.0.8
 [5.0.7]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.6...v5.0.7
 [5.0.6]: https://github.com/cesar-carlos/dart_odbc_fast/compare/v5.0.5...v5.0.6

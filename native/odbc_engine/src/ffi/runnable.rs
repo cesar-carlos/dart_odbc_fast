@@ -296,6 +296,7 @@ pub(crate) fn run_async_query(
     let result = match target_guard.target_mut() {
         RunnableConnection::Regular(conn_arc) => match conn_arc.lock() {
             Ok(mut conn_guard) => {
+                let _numeric = conn_guard.numeric_scope();
                 if params_slice.is_empty() {
                     conn_guard.execute_with_encoding(sql, encoding, fetch_size)
                 } else {

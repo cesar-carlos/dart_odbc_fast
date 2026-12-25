@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:odbc_fast/domain/entities/odbc_metrics.dart' as domain;
 import 'package:odbc_fast/infrastructure/native/audit/odbc_audit_logger.dart';
+import 'package:odbc_fast/infrastructure/native/bindings/odbc_bindings.dart';
 import 'package:odbc_fast/infrastructure/native/bindings/odbc_native.dart'
     as bindings;
 import 'package:odbc_fast/infrastructure/native/driver_capabilities.dart';
@@ -146,4 +147,28 @@ class NativeOdbcConnection extends _NativeOdbcState
   /// Creates an instance backed by injected [native] (unit tests only).
   @visibleForTesting
   NativeOdbcConnection.testing(super.native);
+}
+
+/// Internal features keep the public backend interfaces unchanged.
+extension NativeResultFeatures on NativeOdbcConnection {
+  bool subscribe(int id, int port) => _native.rawBindings.subscribe(id, port);
+
+  int connectNativeTypes(String connectionString, int timeoutMs) {
+    final engine = _native.rawBindings;
+    if (!engine.supportsNativeTypes) {
+      throw const UnsupportedFeatureError(
+        message: 'Native numeric types require odbc_fast 5.1 or later',
+      );
+    }
+    final id = timeoutMs > 0
+        ? connectWithTimeout(connectionString, timeoutMs)
+        : connect(connectionString);
+    if (id <= 0 || engine.enableNativeTypes(id)) return id;
+    final closed = disconnect(id);
+    throw ConnectionError(
+      message: closed
+          ? 'Native numeric type setup failed'
+          : 'Native numeric type setup and disconnect failed',
+    );
+  }
 }

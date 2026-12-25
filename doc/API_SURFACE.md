@@ -8,7 +8,7 @@ Veja [geração e validação dos bindings](BUILD.md#ffi-bindings).
 
 ## 1. FFI — Superfície C ABI
 
-**113 símbolos exportados** em `odbc_exports.def`, incluindo 107 funções
+**115 símbolos exportados** em `odbc_exports.def`, incluindo 109 funções
 `odbc_*` e 6 funções [`otel_*`](../native/odbc_engine/src/observability/telemetry/mod.rs).
 
 Para interpretar IDs, códigos de conclusão e `out_written`, consulte as
@@ -23,13 +23,20 @@ Para interpretar IDs, códigos de conclusão e `out_written`, consulte as
 | `odbc_get_version(buf, buf_len) -> c_int` | Retorna `{api_version, abi_version, protocol_version, crate}` em JSON. |
 | `odbc_validate_connection_string(conn_str, ...) -> c_int` | Valida sintaxe da connection string sem conectar. |
 
-### 1.2 Conexões diretas (3)
+### 1.2 Conexões diretas (4)
 
 | Função | Propósito |
 |---|---|
 | `odbc_connect(conn_str) -> conn_id` | Abre conexão. |
+| `odbc_enable_native_types(conn_id) -> c_int` | Ativa resultados numéricos binários em uma conexão regular recém-aberta. Opcional desde 5.1.0. |
 | `odbc_connect_with_timeout(conn_str, timeout_ms) -> conn_id` | Idem com login timeout. |
 | `odbc_disconnect(conn_id) -> c_int` | Fecha conexão e libera handles dependentes. |
+
+Com a opção `ConnectionOptions(nativeTypes: true)`, o motor envia REAL,
+FLOAT e DOUBLE em células de nove bytes nos formatos v1 e v2. O primeiro
+byte é `0xff` e os demais representam um double IEEE 754 em little-endian.
+BIT usa um byte, 0 ou 1. A marcação de NULL não muda. Sem a opção, o motor
+mantém a representação da versão 5.0.8.
 
 ### 1.3 Pool de conexões r2d2 (9)
 
@@ -158,7 +165,7 @@ Adicionados em v3.0.0. Despacham via `PluginRegistry` — sem I/O, geradores pur
 | `odbc_exec_query_multi_params(conn_id, sql, params, ...) -> c_int` | Multi-resultset + parâmetros DRT1 (v3.2+) com bind dinâmico de parâmetros. |
 | `odbc_exec_query_multi_params_fetch(conn_id, sql, params, params_len, fetch_size, ...) -> c_int` | Múltiplos resultados com parâmetros e tamanho de leitura. |
 
-### 1.14 Execução assíncrona (8)
+### 1.14 Execução assíncrona (9)
 
 | Função | Propósito |
 |---|---|
@@ -166,6 +173,7 @@ Adicionados em v3.0.0. Despacham via `PluginRegistry` — sem I/O, geradores pur
 | `odbc_execute_async_params(conn_id, sql, params) -> request_id` | Async com parâmetros DRT1 (v3.2+). |
 | `odbc_execute_async_params_options(conn_id, sql, params, encoding) -> request_id` | Async parametrizado com `ResultEncoding` (v3.9+). |
 | `odbc_execute_async_params_fetch(conn_id, sql, params, params_len, result_encoding, fetch_size) -> request_id` | Submete a consulta com formato e tamanho de leitura. |
+| `odbc_async_subscribe(request_id, port, post) -> c_int` | Opcional. Registra uma porta exclusiva do pedido e a função Dart_PostCObject da VM. Retorna 1 se registrado. Ao receber null, ou se o registro retornar 0, confirme o estado via poll. |
 | `odbc_async_poll(request_id, &out_status) -> c_int` | Consulta o estado da requisição. Em caso de falha, preserva SQLSTATE e código nativo no diagnóstico da conexão. |
 | `odbc_async_get_result(request_id, buf, ...) -> c_int` | Recupera buffer quando pronto. |
 | `odbc_async_cancel(request_id) -> c_int` | `JoinHandle::abort()` cooperativo. |

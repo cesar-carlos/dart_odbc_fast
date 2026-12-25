@@ -122,7 +122,7 @@ fn copy_nullable_f64(
     for (row_offset, value) in view.into_iter().enumerate() {
         if let Some(&v) = value {
             row_buffer.rows[starting_row + row_offset][col_idx] =
-                Some(cell_bytes_from_slice(&v.to_le_bytes()));
+                Some(crate::protocol::types::float_cell(v));
         }
     }
     Ok(())

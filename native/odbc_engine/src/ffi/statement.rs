@@ -227,6 +227,7 @@ fn execute_prepared_ffi(
                             return -1;
                         }
                     };
+                    let _numeric = conn_guard.numeric_scope();
                     conn_guard.checked_connection().and_then(|conn| {
                         execute_query_with_param_buffer_timeout_encoding_into(
                             conn,

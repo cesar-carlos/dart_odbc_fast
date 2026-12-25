@@ -79,15 +79,12 @@ double? _tryParseAsciiFloatSpecial(Uint8List data, int start, int end) {
 bool _isAsciiSpace(int b) => b == 0x20 || b == 0x09 || b == 0x0a || b == 0x0d;
 
 /// Parses wire bool text (`0`/`1`/`true`/`false`) from bytes when possible.
-bool? tryParseAsciiBool(Uint8List data) {
-  if (data.isEmpty) {
-    return null;
-  }
-  if (!isAsciiBytes(data)) {
-    return null;
-  }
-  var start = 0;
-  var end = data.length;
+bool? tryParseAsciiBool(Uint8List data) =>
+    tryParseAsciiBoolRange(data, 0, data.length);
+
+bool? tryParseAsciiBoolRange(Uint8List data, int from, int to) {
+  var start = from;
+  var end = to;
   while (start < end && _isAsciiSpace(data[start])) {
     start++;
   }
@@ -179,6 +176,18 @@ int? tryParseAsciiInt(Uint8List data) {
   return negative ? -value : value;
 }
 
+// Canonical SQL_TIMESTAMP layout from format_timestamp_into.
+bool isBlockTimestamp(Uint8List data) =>
+    data.length == 26 &&
+    data[4] == 0x2d &&
+    data[7] == 0x2d &&
+    data[10] == 0x20 &&
+    data[13] == 0x3a &&
+    data[16] == 0x3a &&
+    data[19] == 0x2e;
+
+int? blockMicroseconds(Uint8List data) => _readAsciiDigits(data, 20, 6);
+
 /// Fast-path parse for common SQL / ISO datetime ASCII forms.
 ///
 /// Accepts `YYYY-MM-DD`, `YYYY-MM-DD[ T]HH:MM:SS[.fraction]`, and optional
@@ -187,20 +196,14 @@ int? tryParseAsciiInt(Uint8List data) {
 DateTime? tryParseAsciiDateTime(Uint8List data) {
   // The block cursor emits this exact shape for SQL_TIMESTAMP. Parse its
   // digits directly; other driver representations retain the ISO parser.
-  if (data.length == 26 &&
-      data[4] == 0x2d &&
-      data[7] == 0x2d &&
-      data[10] == 0x20 &&
-      data[13] == 0x3a &&
-      data[16] == 0x3a &&
-      data[19] == 0x2e) {
+  if (isBlockTimestamp(data)) {
     final year = _readAsciiDigits(data, 0, 4);
     final month = _readAsciiDigits(data, 5, 2);
     final day = _readAsciiDigits(data, 8, 2);
     final hour = _readAsciiDigits(data, 11, 2);
     final minute = _readAsciiDigits(data, 14, 2);
     final second = _readAsciiDigits(data, 17, 2);
-    final fraction = _readAsciiDigits(data, 20, 6);
+    final fraction = blockMicroseconds(data);
     if (year != null &&
         month != null &&
         day != null &&

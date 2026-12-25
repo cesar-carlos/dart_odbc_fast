@@ -10,6 +10,41 @@ pub mod protocol {
 pub mod encoder {
     include!("../src/protocol/columnar_encoder.rs");
 
+    // Check that prepacked columns use the same compression framing.
+    #[cfg(feature = "block-cursor-fetch")]
+    pub fn check_packed(buffer: &RowBufferV2) {
+        let mut columns = buffer
+            .columns
+            .iter()
+            .map(|col| {
+                let mut raw = Vec::new();
+                ColumnarEncoder::encode_column_payload(&mut raw, col).expect("column");
+                (
+                    crate::protocol::columnar::ColumnMetadata {
+                        name: col.metadata.name.clone(),
+                        odbc_type: col.metadata.odbc_type,
+                    },
+                    raw,
+                )
+            })
+            .collect::<Vec<_>>();
+        for compressed in [true, false] {
+            let mut out = Vec::new();
+            ColumnarEncoder::encode_raw_columns(
+                &mut out,
+                buffer.row_count,
+                &mut columns,
+                compressed,
+                &mut ColumnarCompressionWorkspace::new(),
+            )
+            .expect("packed");
+            assert_eq!(
+                out,
+                ColumnarEncoder::encode(buffer, compressed).expect("reference")
+            );
+        }
+    }
+
     /// The pre-reserve orchestration. All framing, payload and compression
     /// helpers are shared with production to isolate the allocation change.
     pub fn encode_without_scratch_seed(buffer: &RowBufferV2, compressed: bool) -> Result<Vec<u8>> {
@@ -138,6 +173,8 @@ fn interval(ratios: &[f64]) -> (f64, f64) {
 }
 
 fn main() {
+    #[cfg(feature = "block-cursor-fetch")]
+    encoder::check_packed(&mixed(512, 4));
     println!("case,before_ns,after_ns,paired_speedup,ci_low,ci_high");
     for (name, buffer, compressed, iterations) in [
         ("compressed_100x8", mixed(100, 8), true, 256),

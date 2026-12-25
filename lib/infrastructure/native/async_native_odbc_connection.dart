@@ -212,3 +212,35 @@ class AsyncNativeOdbcConnection extends _AsyncOdbcState
     }
   }
 }
+
+/// Opens a regular connection with an explicit numeric result contract.
+extension AsyncNativeTypes on AsyncNativeOdbcConnection {
+  Future<int> connectNativeTypes(String connectionString, int timeoutMs) async {
+    if (!_isInitialized) {
+      throw const AsyncError(
+        code: AsyncErrorCode.notInitialized,
+        message: 'Initialize before connecting',
+      );
+    }
+    final response = await _sendRequest<ConnectResponse>(
+      ConnectRequest(
+        _nextRequestId(),
+        connectionString,
+        timeoutMs: timeoutMs,
+        nativeTypes: true,
+      ),
+    );
+    if (response.failure?.code == OdbcErrorCode.unsupported) {
+      throw const UnsupportedFeatureError(
+        message: 'The engine does not support native numeric types',
+      );
+    }
+    if (response.error != null) {
+      throw AsyncError(
+        code: AsyncErrorCode.connectionFailed,
+        message: response.error!,
+      );
+    }
+    return response.connectionId;
+  }
+}

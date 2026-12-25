@@ -11,6 +11,193 @@ import 'package:test/test.dart';
 
 void main() {
   group('BinaryProtocolParser', () {
+    test('should_distinguish_tagged_floats_from_legacy_text', () {
+      final values = [
+        -0.0,
+        1.23456789012345,
+        double.infinity,
+        double.nan,
+        ByteData.sublistView(Uint8List.fromList('12345678'.codeUnits))
+            .getFloat64(0, Endian.little),
+      ];
+      final cells = [
+        for (final v in values)
+          [
+            Uint8List(9)
+              ..[0] = 255
+              ..buffer.asByteData().setFloat64(1, v, Endian.little),
+          ],
+        ['Infinity'],
+        ['12345678'],
+        [null],
+      ];
+      const columns = [(name: 'v', type: 15)];
+      final row = BinaryProtocolParser.parse(
+        _createTestBuffer(columns: columns, rows: cells),
+      ).rows;
+      final col = BinaryProtocolParser.parseColumnarToTyped(
+        _createColumnarV2Buffer(columns: columns, rows: cells),
+      );
+      for (final decoded in [row, fromTypedColumnar(col).rows]) {
+        expect((decoded[0][0] as double).isNegative, isTrue);
+        expect(decoded[1][0], values[1]);
+        expect(decoded[2][0], double.infinity);
+        expect(decoded[3][0], isNaN);
+        expect(decoded[4][0], values[4]);
+        expect(decoded[5][0], double.infinity);
+        expect(decoded[6][0], 12345678.0);
+        expect(decoded[7][0], isNull);
+      }
+    });
+
+    test('should_preserve_mixed_numeric_cells_when_decoding_views', () {
+      const texts = [
+        '-0.0',
+        '0.00000000000001',
+        '999999999999999',
+        '12345678',
+        '1.0000000000000002',
+        '-2.75e+2',
+        ' +1.5 ',
+        'Infinity',
+        '-.5',
+        '5.',
+      ];
+      final frame = _createColumnarV2Buffer(
+        columns: [(name: 'f', type: 15), (name: 'b', type: 13)],
+        rows: [
+          [null, null],
+          [
+            Uint8List(9)
+              ..[0] = 255
+              ..buffer.asByteData().setFloat64(1, -1.5, Endian.little),
+            Uint8List.fromList([1]),
+          ],
+          for (final (i, value) in texts.indexed)
+            [
+              value,
+              ['0', '1', 'FaLSE', 'true', '  false '][i % 5],
+            ],
+          [null, Uint8List(1)],
+        ],
+      );
+      final offset = Uint8List.fromList([42, ...frame]);
+      for (final lazy in [false, true]) {
+        final result = BinaryProtocolParser.parseColumnarToTyped(
+          Uint8List.sublistView(offset, 1),
+          lazyStrings: lazy,
+        );
+        final rows = fromTypedColumnar(result).rows;
+        expect(rows.first, [null, null]);
+        expect(rows[1], [-1.5, true]);
+        expect((rows[2].first as double).isNegative, isTrue);
+        for (final (i, value) in texts.indexed) {
+          expect(rows[i + 2], [double.parse(value), i % 5 == 1 || i % 5 == 3]);
+        }
+        expect(rows.last, [null, false]);
+      }
+    });
+
+    test('should_reject_bad_lengths_and_invalid_numeric_text_after_valid_cells',
+        () {
+      for (final type in [13, 15]) {
+        final data = _createColumnarV2Buffer(
+          columns: [
+            (name: 'x', type: type),
+          ],
+          rows: [
+            ['1'],
+            ['?'],
+          ],
+        );
+        expect(
+          () => BinaryProtocolParser.parseColumnarToTyped(data),
+          throwsFormatException,
+        );
+        data[data.length - 5] = 9;
+        expect(
+          () => BinaryProtocolParser.parseColumnarToTyped(data),
+          throwsFormatException,
+        );
+      }
+    });
+
+    test('should_match_local_and_offset_times_when_fractions_wrap_or_change',
+        () {
+      const stamps = [
+        '1969-12-31 23:59:59.999999',
+        null,
+        '1969-12-31 23:59:59.000000',
+        '1970-01-01 00:00:00.000001',
+        '2070-01-01 00:00:00.000001',
+        '2070-01-02 00:00:00.000001',
+        '2070-01-02 00:01:00.000001',
+        '2070-01-02 00:01:01.000001',
+        '2070-01-02 00:01:01.000001',
+        '2024-03-10 02:30:00.123456',
+        '2024-03-10 02:30:00.654321',
+        '2024-11-03 01:30:00.100000',
+        '2024-11-03 01:30:00.950000',
+        '2024-11-03 01:30:00.950000Z',
+        '2024-11-03 01:30:00.123456+03:00',
+        '2024-11-03 01:30:00.003',
+      ];
+      const columns = [(name: 'time', type: 6)];
+      final cells = [
+        for (final s in stamps) [s],
+      ];
+      final v1 = BinaryProtocolParser.parse(
+        _createTestBuffer(columns: columns, rows: cells),
+      );
+      final v2 = BinaryProtocolParser.parseColumnarToTyped(
+        _createColumnarV2Buffer(columns: columns, rows: cells),
+      );
+      for (final rows in [v1.rows, fromTypedColumnar(v2).rows]) {
+        for (final (i, s) in stamps.indexed) {
+          expect(rows[i].single, s == null ? null : DateTime.parse(s));
+        }
+      }
+      const invalid = '1970-01-01 00:00:00.00000x';
+      final bad = [
+        ['1970-01-01 00:00:00.000001'],
+        [invalid],
+      ];
+      expect(
+        BinaryProtocolParser.parse(
+          _createTestBuffer(columns: columns, rows: bad),
+        ).rows.last.single,
+        invalid,
+      );
+      expect(
+        () => BinaryProtocolParser.parseColumnarToTyped(
+          _createColumnarV2Buffer(columns: columns, rows: bad),
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('should_keep_repeated_timestamps_local_to_each_column_and_frame', () {
+      const a = '2024-02-29 12:00:00.123456';
+      const b = '2024-02-29T12:00:00.123456Z';
+      final rows = BinaryProtocolParser.parse(
+        _createTestBuffer(
+          columns: [(name: 'a', type: 6), (name: 'b', type: 6)],
+          rows: [
+            [a, b],
+            [null, b],
+            [a, 'bad'],
+            [b, a],
+            [b, a],
+          ],
+        ),
+      ).rows;
+      expect(rows[1][0], isNull);
+      expect(rows[2][1], 'bad');
+      expect(rows[2][0], DateTime.parse(a));
+      expect(rows[4], [DateTime.parse(b), DateTime.parse(a)]);
+      expect((rows[4][0] as DateTime).isUtc, isTrue);
+      expect((rows[4][1] as DateTime).isUtc, isFalse);
+    });
     test('should validate magic number', () {
       final invalidBuffer = Uint8List(16);
       expect(
@@ -383,6 +570,34 @@ void main() {
       final nameCol = typed.column<TypedColumnObject<String>>('name');
       expect(nameCol.values[0], 'Alice');
       expect(nameCol.values[1], isNull);
+    });
+
+    test('should_preserve_utf8_and_nulls_when_text_decoding_is_lazy', () {
+      const text = 'ação 東京 🙂';
+      for (final type in [1, 8]) {
+        final frame = _createColumnarV2Buffer(
+          columns: [(name: 'label', type: type)],
+          rows: [
+            [utf8.encode(text)],
+            [null],
+            [
+              Uint8List.fromList([0xff]),
+            ],
+          ],
+        );
+        for (final lazy in [true, false]) {
+          final result = BinaryProtocolParser.parseColumnarToTyped(
+            frame,
+            lazyStrings: lazy,
+          );
+          final values =
+              result.column<TypedColumnObject<Object>>('label').values;
+          expect(values.first, lazy ? isA<LazyString>() : isA<String>());
+          expect(values.first.toString(), text);
+          expect(values[1], isNull);
+          expect(values.last.toString(), '\uFFFD');
+        }
+      }
     });
 
     test('parseColumnarToTyped preserves LazyString when lazyStrings is true',

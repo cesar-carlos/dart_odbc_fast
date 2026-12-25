@@ -127,7 +127,9 @@ class ConnectRequest extends WorkerRequest {
     int requestId,
     this.connectionString, {
     this.timeoutMs = 0,
+    this.nativeTypes = false,
   }) : super(requestId, RequestType.connect);
+  final bool nativeTypes;
   final String connectionString;
   final int timeoutMs;
 }
@@ -508,7 +510,13 @@ class QueryResponse extends WorkerResponse {
 
 /// Response for operations returning int (stmtId, poolId, connId, rowCount).
 class IntResponse extends WorkerResponse {
-  const IntResponse(super.requestId, this.value, {super.failure});
+  const IntResponse(
+    super.requestId,
+    this.value, {
+    super.failure,
+    this.subscribed = false,
+  });
+  final bool subscribed;
   final int value;
 }
 

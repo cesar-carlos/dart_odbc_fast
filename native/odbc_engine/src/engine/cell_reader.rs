@@ -143,7 +143,7 @@ impl CellReader {
             .map_err(OdbcError::from)?;
         match target.into_opt() {
             None => Ok(None),
-            Some(value) => Ok(Some(cell_bytes_from_slice(&value.to_le_bytes()))),
+            Some(value) => Ok(Some(crate::protocol::types::float_cell(value))),
         }
     }
 

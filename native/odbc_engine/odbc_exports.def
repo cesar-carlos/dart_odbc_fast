@@ -15,6 +15,8 @@ odbc_execute_async_params
 odbc_execute_async_params_options
 odbc_execute_async_params_fetch
 odbc_async_poll
+odbc_enable_native_types
+odbc_async_subscribe
 odbc_async_get_result
 odbc_async_cancel
 odbc_async_free

@@ -18,8 +18,6 @@ use crate::engine::core::columnar_fetch::ColumnarStreamingSession;
 use crate::protocol::columnar::ColumnMetadata;
 #[cfg(feature = "block-cursor-fetch")]
 use crate::protocol::columnar_encoder::ColumnarCompressionWorkspace;
-#[cfg(feature = "block-cursor-fetch")]
-use crate::protocol::ColumnarEncoder;
 
 /// Drain `cursor` in fetch-sized batches, invoking `on_batch` for each
 /// encoded payload. Returns the cursor for callers that need
@@ -99,12 +97,7 @@ where
                             Some(v2) => {
                                 let frame_tag = next_frame_tag();
                                 let mut encoded = begin_batch_output(frame_tag, buffer_pool);
-                                ColumnarEncoder::encode_into_with_workspace(
-                                    &mut encoded,
-                                    v2,
-                                    compress,
-                                    &mut compression_workspace,
-                                )?;
+                                v2.encode(&mut encoded, compress, &mut compression_workspace)?;
                                 finish_batch_frame(&mut encoded, frame_tag)?;
                                 on_batch(encoded)?;
                                 first_batch = false;

@@ -360,7 +360,7 @@ TypedColumnInt64 _decodeInt64Column({
   return TypedColumnInt64(name: name, values: values, nullBitmap: bitmap);
 }
 
-/// Float/double wire cells are UTF-8 text; parse once into [Float64List].
+/// Read tagged doubles directly, retaining both legacy wire formats.
 TypedColumnFloat64 _decodeFloat64Column({
   required String name,
   required Uint8List raw,
@@ -387,9 +387,11 @@ TypedColumnFloat64 _decodeFloat64Column({
     if (p + bl > raw.length) {
       throw const FormatException('Columnar v2: float data truncated');
     }
-    final bytes = Uint8List.sublistView(raw, p, p + bl);
+    values[i] = bl == 9 && raw[p] == 0xff
+        ? bd.getFloat64(p + 1, _littleEndian)
+        : _shortDecimal(raw, p, p + bl) ??
+            _parseFloat64CellBytes(Uint8List.sublistView(raw, p, p + bl));
     p += bl;
-    values[i] = _parseFloat64CellBytes(bytes);
   }
   if (p != raw.length) {
     throw const FormatException(
@@ -397,6 +399,34 @@ TypedColumnFloat64 _decodeFloat64Column({
     );
   }
   return TypedColumnFloat64(name: name, values: values, nullBitmap: bitmap);
+}
+
+// With at most 15 digits, both operands are exactly representable as
+// doubles. One division rounds once. Delegate longer or special forms to
+// the original parser, including exponents, whitespace and legacy binary.
+double? _shortDecimal(Uint8List raw, int start, int end) {
+  if (start == end || end - start > 15) return null;
+  final negative = raw[start] == 45;
+  final firstDigit = negative ? start + 1 : start;
+  var magnitude = 0;
+  var scale = 1;
+  var fractional = false;
+  var digits = 0;
+  for (var j = firstDigit; j < end; j++) {
+    final byte = raw[j];
+    if (byte == 46 && !fractional) {
+      fractional = true;
+      continue;
+    }
+    final digit = byte - 48;
+    if (digit < 0 || digit > 9) return null;
+    magnitude = magnitude * 10 + digit;
+    if (fractional) scale *= 10;
+    digits++;
+  }
+  if (digits == 0) return null;
+  final value = magnitude / scale;
+  return negative ? -value : value;
 }
 
 double _parseFloat64CellBytes(Uint8List bytes) {
@@ -460,6 +490,10 @@ TypedColumn _decodeObjectColumn({
   Object? readCell() {
     final bytes = readCellBytes();
     if (bytes == null || odbcType == OdbcType.binary) return bytes;
+    // The column metadata already resolved the wire type for all rows.
+    if (odbcType == OdbcType.varchar || odbcType == OdbcType.nVarchar) {
+      return decodeProtocolText(bytes);
+    }
     return decodeProtocolCell(bytes, odbcType.discriminant);
   }
 
@@ -492,7 +526,24 @@ TypedColumn _decodeObjectColumn({
     case TypedColumnKind.bool_:
       final values = List<bool?>.filled(rowCount, null);
       for (var i = 0; i < rowCount; i++) {
-        values[i] = _coerceBoolCell(readCell());
+        if (p >= raw.length) {
+          throw const FormatException('Columnar v2: bool column truncated');
+        }
+        if (raw[p++] == 1) continue;
+        if (p + 4 > raw.length) {
+          throw const FormatException('Columnar v2: bool len truncated');
+        }
+        final len = bd.getUint32(p, _littleEndian);
+        p += 4;
+        final end = p + len;
+        if (end > raw.length) {
+          throw const FormatException('Columnar v2: bool data truncated');
+        }
+        values[i] = len == 1 && raw[p] <= 1
+            ? raw[p] == 1
+            : tryParseAsciiBoolRange(raw, p, end) ??
+                _parseBoolText(Uint8List.sublistView(raw, p, end));
+        p = end;
       }
       if (p != raw.length) {
         throw const FormatException(
@@ -546,16 +597,25 @@ TypedColumn _decodeObjectColumn({
       final values = List<DateTime?>.filled(rowCount, null);
       Uint8List? previousBytes;
       DateTime? previousValue;
+      var previousEnd = 0;
       for (var i = 0; i < rowCount; i++) {
         final bytes = readCellBytes();
         if (bytes == null) continue;
         if (previousValue != null &&
-            previousBytes != null &&
-            _sameTemporalBytes(bytes, previousBytes)) {
+            previousBytes?.length == 26 &&
+            bytes.length == 26 &&
+            _sameTimestamp(bd, previousEnd, p)) {
           values[i] = DateTime.fromMicrosecondsSinceEpoch(
             previousValue.microsecondsSinceEpoch,
             isUtc: previousValue.isUtc,
           );
+          continue;
+        }
+        final cached = previousValue != null && previousBytes != null
+            ? reuseTemporalCell(bytes, previousBytes, previousValue)
+            : null;
+        if (cached != null) {
+          values[i] = cached;
         } else {
           final value = _coerceDateTimeCell(
             decodeProtocolCell(bytes, odbcType.discriminant),
@@ -563,6 +623,7 @@ TypedColumn _decodeObjectColumn({
           values[i] = value;
           previousValue = value;
           previousBytes = bytes;
+          previousEnd = p;
         }
       }
       if (p != raw.length) {
@@ -591,15 +652,15 @@ TypedColumn _decodeObjectColumn({
   }
 }
 
-// Compare only short wire values. A miss must not scan a large text cell
-// twice, and no view of this frame is retained after its column is decoded.
-bool _sameTemporalBytes(Uint8List a, Uint8List b) {
-  if (a.length != b.length || a.length > 32) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
-}
+// Both 26-byte cells have been bounds-checked by readCellBytes.
+// Compare the fraction first so changing microseconds exit immediately.
+bool _sameTimestamp(ByteData data, int a, int b) =>
+    data.getUint64(a - 8, Endian.host) == data.getUint64(b - 8, Endian.host) &&
+    data.getUint64(a - 16, Endian.host) ==
+        data.getUint64(b - 16, Endian.host) &&
+    data.getUint64(a - 24, Endian.host) ==
+        data.getUint64(b - 24, Endian.host) &&
+    data.getUint16(a - 26, Endian.host) == data.getUint16(b - 26, Endian.host);
 
 TypedColumn _typedObjectColumnForKind(
   String name,
@@ -631,36 +692,10 @@ TypedColumnKind _typedKindForOdbcType(OdbcType odbcType) {
   };
 }
 
-/// Wire boolean cells are UTF-8 text (`0`/`1`/`true`/`false`); coerce to [bool].
-bool? _coerceBoolCell(Object? value) {
-  if (value == null) {
-    return null;
-  }
-  if (value is bool) {
-    return value;
-  }
-  if (value is num) {
-    if (value == 0) {
-      return false;
-    }
-    if (value == 1) {
-      return true;
-    }
-  }
-  if (value is Uint8List) {
-    final parsed = tryParseAsciiBool(value);
-    if (parsed != null) {
-      return parsed;
-    }
-  }
-  if (value is LazyString) {
-    final parsed = tryParseAsciiBool(value.bytes);
-    if (parsed != null) {
-      return parsed;
-    }
-  }
-  final text =
-      (value is String ? value : value.toString()).trim().toLowerCase();
+// Preserve Unicode whitespace and case handling for non-ASCII input.
+bool _parseBoolText(Uint8List bytes) {
+  final value = decodeProtocolText(bytes);
+  final text = value.toString().trim().toLowerCase();
   if (text == '0' || text == 'false') {
     return false;
   }

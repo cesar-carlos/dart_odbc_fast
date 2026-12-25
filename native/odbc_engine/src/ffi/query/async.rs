@@ -223,6 +223,32 @@ pub extern "C" fn odbc_execute_async_params_fetch(
     })
 }
 
+/// Register a one-shot completion notice. Zero means poll immediately.
+///
+/// # Safety
+/// A non-null callback must be the Dart VM's process-lifetime Dart_PostCObject.
+#[no_mangle]
+pub unsafe extern "C" fn odbc_async_subscribe(
+    request_id: c_uint,
+    port: i64,
+    post: Option<unsafe extern "C" fn(i64, *mut std::ffi::c_void) -> bool>,
+) -> c_int {
+    crate::ffi_guard_int!({
+        let Some(post) = post else { return 0 };
+        let Some(manager) = lock_async_requests() else {
+            return 0;
+        };
+        i32::from(
+            port != 0
+                && manager.requests.get(&request_id).is_some_and(|slot| {
+                    // SAFETY: the caller guarantees the VM callback lifetime
+                    // and its thread-safe Dart_PostCObject contract.
+                    unsafe { slot.subscribe(port, post) }
+                }),
+        )
+    })
+}
+
 /// Poll async request status.
 /// Returns 0 on success, -1 on invalid request/pointer.
 /// out_status: 0=pending, 1=ready, -1=error, -2=cancelled

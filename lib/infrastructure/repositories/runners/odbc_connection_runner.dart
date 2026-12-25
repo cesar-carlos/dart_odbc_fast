@@ -7,8 +7,10 @@ import 'package:odbc_fast/domain/entities/dart_side_metrics.dart';
 import 'package:odbc_fast/domain/entities/odbc_event.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart';
 import 'package:odbc_fast/domain/errors/odbc_error_boundary.dart';
+import 'package:odbc_fast/infrastructure/native/async_native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
 import 'package:odbc_fast/infrastructure/native/errors/odbc_error_translator.dart';
+import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/repositories/repository_state.dart';
 import 'package:odbc_fast/infrastructure/repositories/runners/odbc_ffi_dispatch.dart';
 import 'package:odbc_fast/infrastructure/repositories/runners/odbc_repository_types.dart';
@@ -57,6 +59,10 @@ class OdbcConnectionRunner {
     }
   }
 
+  Future<int> _connectNative(String dsn, int timeoutMs) async => ffi.isAsync
+      ? ffi.async.connectNativeTypes(dsn, timeoutMs)
+      : ffi.sync.connectNativeTypes(dsn, timeoutMs);
+
   Future<Result<Connection>> connect(
     String connectionString, {
     ConnectionOptions? options,
@@ -75,11 +81,13 @@ class OdbcConnectionRunner {
 
     try {
       final timeoutMs = options?.loginTimeoutMs ?? 0;
-      final connId = ffi.isAsync
-          ? await ffi.async.connect(connectionString, timeoutMs: timeoutMs)
-          : (timeoutMs > 0
-              ? ffi.sync.connectWithTimeout(connectionString, timeoutMs)
-              : ffi.sync.connect(connectionString));
+      final connId = (options?.nativeTypes ?? false)
+          ? await _connectNative(connectionString, timeoutMs)
+          : ffi.isAsync
+              ? await ffi.async.connect(connectionString, timeoutMs: timeoutMs)
+              : (timeoutMs > 0
+                  ? ffi.sync.connectWithTimeout(connectionString, timeoutMs)
+                  : ffi.sync.connect(connectionString));
 
       if (connId == 0) {
         return await ffi.convertNativeErrorToFailure<Connection>(
@@ -224,11 +232,14 @@ class OdbcConnectionRunner {
         ? (ffi.isAsync
             ? await ffi.async.poolGetConnection(poolId)
             : ffi.sync.poolGetConnection(poolId))
-        : (ffi.isAsync
-            ? await ffi.async.connect(connectionString, timeoutMs: timeoutMs)
-            : (timeoutMs > 0
-                ? ffi.sync.connectWithTimeout(connectionString, timeoutMs)
-                : ffi.sync.connect(connectionString)));
+        : (options?.nativeTypes ?? false)
+            ? await _connectNative(connectionString, timeoutMs)
+            : (ffi.isAsync
+                ? await ffi.async
+                    .connect(connectionString, timeoutMs: timeoutMs)
+                : (timeoutMs > 0
+                    ? ffi.sync.connectWithTimeout(connectionString, timeoutMs)
+                    : ffi.sync.connect(connectionString)));
     if (connId == 0) {
       return ffi.convertNativeErrorToFailure<Unit>(
         errorFactory: odbcConnectionErrorFactory,

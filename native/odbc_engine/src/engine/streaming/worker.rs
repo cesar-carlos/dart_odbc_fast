@@ -397,6 +397,7 @@ impl StreamingExecutor {
                 ));
                 return;
             };
+            let _numeric = conn_guard.numeric_scope();
             let executor = StreamingExecutor::new(chunk_size).with_buffer_pool(worker_pool);
             match executor.execute_streaming_batched_with_cached_params(
                 &mut conn_guard,
@@ -495,6 +496,7 @@ impl StreamingExecutor {
                 ));
                 return;
             };
+            let _numeric = conn_guard.numeric_scope();
             let executor = StreamingExecutor::new(chunk_size).with_buffer_pool(worker_pool);
             match executor.execute_streaming_batched_with_cached_params(
                 &mut conn_guard,

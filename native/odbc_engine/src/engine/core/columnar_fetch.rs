@@ -1,15 +1,9 @@
-//! Direct-to-`RowBufferV2` fetch (gated by `block-cursor-fetch`).
+//! Block-cursor fetch for columnar results. Buffered and streaming queries
+//! use packed wire columns. The public fetch_columnar_into helper still
+//! provides materialized RowBufferV2 values for Rust consumers.
 //!
-//! Sprint 2 of the engine-perf plan. Avoids the two-pass cost of the
-//! columnar encoding path:
-//!
-//! 1. Today: cursor → `RowBuffer` (row-major, every cell as
-//!    `Vec<u8>`) → `row_buffer_to_columnar` → `ColumnarEncoder::encode`.
-//!    The transposition moves Binary/Varchar payloads into typed columns,
-//!    but still materialises a row-major intermediate and walks it again.
-//! 2. Here: cursor → `ColumnarAnyBuffer` → `RowBufferV2` directly. The
-//!    column views from `odbc-api` are copied into the typed
-//!    `ColumnData` variants once; no row-major intermediate exists.
+//! Bind driver buffers once and append each batch to its column while the
+//! cursor is borrowed. This avoids transposing a row-major intermediate.
 //!
 //! When any column would force a fallback (LOB, unbounded text), the
 //! caller is expected to fall back to the row-major + transpose path
@@ -92,10 +86,14 @@ where
     ))
 }
 
+mod packed;
+pub(crate) use packed::fetch_encoded;
+use packed::WireColumns;
+
 /// Long-lived block-cursor session for columnar batched streaming.
 pub(crate) struct ColumnarStreamingSession<C: Cursor> {
     block_cursor: odbc_api::BlockCursor<C, ColumnarAnyBuffer>,
-    batch: RowBufferV2,
+    batch: WireColumns,
     exhausted: bool,
 }
 
@@ -115,13 +113,7 @@ impl<C: Cursor> ColumnarStreamingSession<C> {
             OdbcError::InternalError(format!("ColumnarAnyBuffer allocation failed: {e}"))
         })?;
         let block_cursor = cursor.bind_buffer(buffer).map_err(OdbcError::from)?;
-        let mut batch = RowBufferV2::with_capacity(column_metas.len());
-        for (metadata, column_type) in column_metas.into_iter().zip(column_types) {
-            batch.add_column(
-                metadata,
-                ColumnAccumulator::new(column_type).into_column_data(),
-            );
-        }
+        let batch = WireColumns::new(column_metas);
         Ok(Self {
             block_cursor,
             batch,
@@ -132,7 +124,7 @@ impl<C: Cursor> ColumnarStreamingSession<C> {
     /// Fetches the next ODBC batch into reusable column vectors, or `None`
     /// when the cursor is exhausted. The reference stays valid until the next
     /// fetch, which is sufficient for immediate streaming encoding.
-    pub(crate) fn fetch_next_batch_v2(&mut self) -> Result<Option<&RowBufferV2>> {
+    pub(crate) fn fetch_next_batch_v2(&mut self) -> Result<Option<&mut WireColumns>> {
         if self.exhausted {
             return Ok(None);
         }
@@ -152,16 +144,9 @@ impl<C: Cursor> ColumnarStreamingSession<C> {
             return Ok(None);
         }
 
-        self.batch.set_row_count(0);
-        for col_block in &mut self.batch.columns {
-            clear_column_data(&mut col_block.data);
-        }
-        for (col_idx, col_block) in self.batch.columns.iter_mut().enumerate() {
-            append_column_data(&mut col_block.data, batch.column(col_idx), col_idx)?;
-        }
-        self.batch.set_row_count(batch_rows);
-
-        Ok(Some(&self.batch))
+        self.batch.clear();
+        self.batch.append(batch)?;
+        Ok(Some(&mut self.batch))
     }
 
     pub(crate) fn into_cursor(self) -> Result<C> {
@@ -211,6 +196,7 @@ impl ColumnAccumulator {
     }
 }
 
+#[cfg(test)]
 fn clear_column_data(data: &mut ColumnData) {
     match data {
         ColumnData::Integer(values) => values.clear(),
@@ -245,6 +231,20 @@ fn append_column_data(data: &mut ColumnData, slice: AnySlice<'_>, col_idx: usize
             }
         }
         ColumnData::Varchar(values) => {
+            if let Some(view) = slice.as_nullable_slice::<f64>() {
+                values.extend(
+                    view.into_iter()
+                        .map(|v| v.map(|v| crate::protocol::types::float_cell(*v).into_vec())),
+                );
+                return Ok(());
+            }
+            if let Some(view) = slice.as_nullable_slice::<odbc_api::Bit>() {
+                values.extend(
+                    view.into_iter()
+                        .map(|v| v.map(|v| vec![u8::from(v.as_bool())])),
+                );
+                return Ok(());
+            }
             if let Some(view) = slice.as_nullable_slice::<odbc_api::sys::Date>() {
                 values.reserve(view.len());
                 for cell in view.into_iter() {

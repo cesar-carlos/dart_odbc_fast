@@ -250,8 +250,8 @@ mixin _OdbcBindingsStream on _OdbcBindingsState {
           ?.asFunction<int Function(int, ffi.Pointer<Utf8>, int, int, int)>();
 
   ffi.Pointer<
-      ffi
-      .NativeFunction<odbc_stream_multi_start_batched_params_options_func>>?
+          ffi
+          .NativeFunction<odbc_stream_multi_start_batched_params_options_func>>?
       _odbc_stream_multi_start_batched_params_options_ptr;
   late final int Function(
     int,
@@ -274,8 +274,8 @@ mixin _OdbcBindingsStream on _OdbcBindingsState {
           )>();
 
   ffi.Pointer<
-      ffi
-      .NativeFunction<odbc_stream_multi_start_async_params_options_func>>?
+          ffi
+          .NativeFunction<odbc_stream_multi_start_async_params_options_func>>?
       _odbc_stream_multi_start_async_params_options_ptr;
   late final int Function(
     int,

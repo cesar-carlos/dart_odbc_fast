@@ -8,8 +8,7 @@ import 'package:odbc_fast/infrastructure/native/isolate/worker_failure_snapshot.
 import 'package:odbc_fast/infrastructure/native/protocol/param_value.dart';
 
 /// Workers acknowledge connect arrival and wait for explicit test release.
-void Function(SendPort) poolBarrierWorker(SendPort arrivals) =>
-    (mainSendPort) {
+void Function(SendPort) poolBarrierWorker(SendPort arrivals) => (mainSendPort) {
       final receivePort = ReceivePort();
       final pending = <ConnectRequest>[];
       mainSendPort.send(receivePort.sendPort);
@@ -833,6 +832,65 @@ void fakeWorkerAsyncExecuteDelayedReady(SendPort mainSendPort) {
     if (message is AsyncFreeRequest) {
       mainSendPort.send(BoolResponse(message.requestId, value: true));
       return;
+    }
+  });
+}
+
+/// Returns counters in the result, including frees of earlier requests.
+void fakeWorkerNotices(SendPort main) {
+  final input = ReceivePort();
+  main.send(input.sendPort);
+  var starts = 0;
+  var frees = 0;
+  var polls = 0;
+  var cancels = 0;
+  var subscriptions = 0;
+  var mode = '';
+  SendPort? previous;
+  input.listen((message) {
+    if (message == 'shutdown') {
+      input.close();
+    } else if (message is InitializeRequest) {
+      main.send(InitializeResponse(message.requestId, success: true));
+    } else if (message is ExecuteAsyncStartRequest) {
+      mode = message.sql;
+      polls = 0;
+      main.send(IntResponse(message.requestId, ++starts));
+    } else if (message is AsyncPollRequest) {
+      polls++;
+      final port = message.wakeup;
+      if (port != null) {
+        subscriptions++;
+        previous?.send(null);
+        previous = port;
+        if (mode == 'early') {
+          port
+            ..send(null)
+            ..send(null);
+        }
+      }
+      main.send(
+        IntResponse(
+          message.requestId,
+          polls == 1 || mode == 'timeout' ? 0 : 1,
+          subscribed: port != null,
+        ),
+      );
+    } else if (message is AsyncGetResultRequest) {
+      main.send(
+        QueryResponse(
+          message.requestId,
+          data: Uint8List.fromList(
+            [starts, subscriptions, polls, frees, cancels],
+          ),
+        ),
+      );
+    } else if (message is AsyncCancelRequest) {
+      cancels++;
+      main.send(BoolResponse(message.requestId, value: true));
+    } else if (message is AsyncFreeRequest) {
+      frees++;
+      main.send(BoolResponse(message.requestId, value: true));
     }
   });
 }

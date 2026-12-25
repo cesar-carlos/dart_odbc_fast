@@ -53,7 +53,7 @@ pub fn wide_text_to_utf8_bytes(wide: &[u16]) -> CellBytes {
 }
 
 #[inline]
-fn is_ascii_wide(wide: &[u16]) -> bool {
+pub(crate) fn is_ascii_wide(wide: &[u16]) -> bool {
     if wide.len() >= 64 {
         if wide[0] >= 128 {
             return false;

@@ -6,7 +6,7 @@
 
 `odbc_fast` is an ODBC data access package for Dart backed by an in-repo Rust engine over `dart:ffi`.
 
-Current package version: **5.0.8**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
+Current package version: **5.1.0**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
 
 ## Installation
 
@@ -14,10 +14,21 @@ Use a Dart 3 SDK with build hook support. Install the ODBC driver for your datab
 
 ```yaml
 dependencies:
-  odbc_fast: ^5.0.8
+  odbc_fast: ^5.1.0
 ```
 
 Run `dart pub get`. Application code imports `package:odbc_fast/odbc_fast.dart`. For direct FFI access, use `package:odbc_fast/odbc_fast_native.dart`.
+
+### Optional native numeric results
+
+Pass `options: const ConnectionOptions(nativeTypes: true)` to
+`service.connect` to receive ODBC REAL, FLOAT and DOUBLE as Dart `double`,
+and BIT as `bool`. This applies to regular connections, including prepared
+queries and streams. SQL NULL stays null. DECIMAL keeps its existing mapping.
+The default remains compatible with 5.0.8, including the driver's textual
+float representation and integer BIT values. The option requires an engine
+with native type support. Older engines report an unsupported feature at
+connection time. Pooled checkouts keep their existing defaults.
 
 ### Deploying a Dart CLI
 

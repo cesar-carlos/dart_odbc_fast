@@ -422,12 +422,15 @@ mixin _WorkerIsolateQuery on _WorkerIsolateState {
         );
 
       case AsyncPollRequest():
-        final status = conn.asyncPoll(request.asyncRequestId);
+        final port = request.wakeup;
+        final subscribed = port != null &&
+            conn.subscribe(request.asyncRequestId, port.nativePort);
+        final status = subscribed ? 0 : conn.asyncPoll(request.asyncRequestId);
         _sendWorkerResponse(
           request,
           sendPort,
           conn,
-          IntResponse(request.requestId, status ?? -1),
+          IntResponse(request.requestId, status ?? -1, subscribed: subscribed),
         );
 
       case AsyncGetResultRequest():

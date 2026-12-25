@@ -592,8 +592,9 @@ class ExecuteAsyncStartParamsRequest extends WorkerRequest {
 
 /// Poll async request status.
 class AsyncPollRequest extends WorkerRequest {
-  const AsyncPollRequest(int requestId, this.asyncRequestId)
+  const AsyncPollRequest(int requestId, this.asyncRequestId, {this.wakeup})
       : super(requestId, RequestType.asyncPoll);
+  final SendPort? wakeup;
   final int asyncRequestId;
 }
 

@@ -18,6 +18,8 @@ mod worker;
 mod tests;
 
 pub use chunk::StreamCopyResult;
+#[cfg(feature = "block-cursor-fetch")]
+pub(crate) use chunk::MAX_RETAINED_BATCH_CAPACITY;
 pub use multi_result::{
     start_multi_async_stream, start_multi_async_stream_pooled,
     start_multi_async_stream_pooled_with_params, start_multi_async_stream_with_params,

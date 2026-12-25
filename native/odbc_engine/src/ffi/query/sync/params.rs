@@ -88,6 +88,7 @@ pub extern "C" fn odbc_exec_query_params(
                             return -1;
                         }
                     };
+                    let _numeric = conn_guard.numeric_scope();
                     if params_slice.is_empty() {
                         execute_query_with_cached_connection_into(
                             &mut conn_guard,
@@ -312,6 +313,7 @@ fn exec_query_params_encoded(
                             return -1;
                         }
                     };
+                    let _numeric = conn_guard.numeric_scope();
                     if params_slice.is_empty() {
                         conn_guard.execute_with_encoding_into(
                             sql_str,

@@ -36,7 +36,26 @@ pub(crate) enum AsyncRequestOutcome {
     Consumed,
 }
 
+// The VM owns the function for its lifetime. A fresh Dart port identifies
+// one wait, so a late message cannot complete a different request.
+type PostObject = unsafe extern "C" fn(i64, *mut std::ffi::c_void) -> bool;
+
+#[derive(Clone, Copy)]
+struct Wakeup(i64, PostObject);
+
+impl Wakeup {
+    fn send(self) {
+        // Dart_CObject_kNull is tag zero with no payload. Reserve aligned
+        // storage for the union too. Dart_PostCObject copies synchronously.
+        let mut message = [0_u64; 16];
+        // SAFETY: registration requires the VM's thread-safe Dart_PostCObject
+        // and message is a live, writable null object for the entire call.
+        unsafe { (self.1)(self.0, message.as_mut_ptr().cast()) };
+    }
+}
+
 pub(crate) struct AsyncRequestSlot {
+    wakeup: Mutex<Option<Wakeup>>,
     pub(crate) conn_id: u32,
     pub(crate) cancelled: AtomicBool,
     pub(crate) outcome: Mutex<AsyncRequestOutcome>,
@@ -44,13 +63,55 @@ pub(crate) struct AsyncRequestSlot {
 }
 
 impl AsyncRequestSlot {
-    fn new(conn_id: u32) -> Self {
+    pub(crate) fn new(conn_id: u32) -> Self {
         Self {
             conn_id,
+            wakeup: Mutex::new(None),
             cancelled: AtomicBool::new(false),
             outcome: Mutex::new(AsyncRequestOutcome::Pending),
             join_handle: Mutex::new(None),
         }
+    }
+
+    /// # Safety
+    /// The callback must remain valid for the process lifetime and accept a
+    /// Dart null object on any worker thread, even if the port has closed.
+    pub(crate) unsafe fn subscribe(&self, port: i64, post: PostObject) -> bool {
+        // Hold outcome until registration is visible to the producer.
+        let Ok(outcome) = self.outcome.lock() else {
+            return false;
+        };
+        if !matches!(*outcome, AsyncRequestOutcome::Pending) {
+            return false;
+        }
+        let Ok(mut wakeup) = self.wakeup.lock() else {
+            return false;
+        };
+        *wakeup = Some(Wakeup(port, post));
+        true
+    }
+
+    fn notify(&self) {
+        let pending = self.wakeup.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(wakeup) = pending {
+            wakeup.send();
+        }
+    }
+
+    fn finish(&self, result: Result<Vec<u8>>) {
+        if let Ok(mut outcome) = self.outcome.lock() {
+            // Cancellation can win while the driver is still running. Never
+            // revive a terminal or already-consumed request on late completion.
+            if !matches!(*outcome, AsyncRequestOutcome::Pending) {
+                return;
+            }
+            *outcome = if self.cancelled.load(Ordering::SeqCst) {
+                AsyncRequestOutcome::Cancelled
+            } else {
+                AsyncRequestOutcome::Ready(result)
+            };
+        }
+        self.notify();
     }
 
     fn set_join_handle(&self, handle: JoinHandle<()>) {
@@ -133,14 +194,7 @@ impl AsyncRequestManager {
                     "Async request task panicked".to_string(),
                 ))
             });
-            let cancelled = slot_for_worker.cancelled.load(Ordering::SeqCst);
-            if let Ok(mut outcome) = slot_for_worker.outcome.lock() {
-                *outcome = if cancelled {
-                    AsyncRequestOutcome::Cancelled
-                } else {
-                    AsyncRequestOutcome::Ready(result)
-                };
-            }
+            slot_for_worker.finish(result);
         }) {
             Ok(h) => h,
             Err(_) => return None,
@@ -172,6 +226,7 @@ impl AsyncRequestManager {
                 *outcome = AsyncRequestOutcome::Cancelled;
             }
         }
+        slot.notify();
         true
     }
 
@@ -224,6 +279,7 @@ impl AsyncRequestManager {
         let Some(slot) = self.requests.remove(&request_id) else {
             return false;
         };
+        slot.notify();
         if let Ok(mut handle) = slot.join_handle.lock() {
             if let Some(h) = handle.take() {
                 h.abort();
@@ -436,4 +492,55 @@ pub(crate) fn serialize_audit_status(
     serde_json::to_vec(&payload).map_err(|error| {
         OdbcError::InternalError(format!("Failed to serialize audit status: {}", error))
     })
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    static NOTICES: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn dropped_notice(_port: i64, _message: *mut std::ffi::c_void) -> bool {
+        NOTICES.fetch_add(1, Ordering::SeqCst);
+        false
+    }
+
+    #[test]
+    fn should_not_restore_a_consumed_cancellation_when_the_worker_finishes_late() {
+        let mut manager = AsyncRequestManager::new();
+        let slot = Arc::new(AsyncRequestSlot::new(42));
+        manager.requests.insert(1, Arc::clone(&slot));
+        assert!(manager.cancel(1));
+        assert!(manager.take_result(1).unwrap().1.is_err());
+        slot.finish(Ok(vec![1]));
+        assert!(matches!(
+            *slot.outcome.lock().unwrap(),
+            AsyncRequestOutcome::Consumed
+        ));
+    }
+
+    #[test]
+    fn should_keep_result_pollable_after_failed_delivery_and_cancel_once() {
+        let mut manager = AsyncRequestManager::new();
+        let slot = Arc::new(AsyncRequestSlot::new(42));
+        manager.requests.insert(1, Arc::clone(&slot));
+        // SAFETY: the static stub ignores its arguments and uses an atomic.
+        assert!(unsafe { slot.subscribe(7, dropped_notice) });
+        assert!(manager.cancel(1));
+        // SAFETY: the static stub ignores its arguments and uses an atomic.
+        assert!(!unsafe { slot.subscribe(8, dropped_notice) });
+        assert!(matches!(
+            manager.poll(1),
+            Some(AsyncPollOutcome::Status(ASYNC_STATUS_CANCELLED))
+        ));
+        assert!(manager.free(1));
+        assert_eq!(NOTICES.load(Ordering::SeqCst), 1);
+        let ready = AsyncRequestSlot::new(42);
+        *ready.outcome.lock().unwrap() = AsyncRequestOutcome::Ready(Ok(vec![2]));
+        // SAFETY: the static stub ignores its arguments and uses an atomic.
+        assert!(!unsafe { ready.subscribe(7, dropped_notice) });
+        assert!(matches!(
+            ready.poll_status(),
+            AsyncPollOutcome::Status(ASYNC_STATUS_READY)
+        ));
+    }
 }

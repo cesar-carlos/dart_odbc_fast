@@ -67,6 +67,7 @@ pub(crate) fn stream_start(conn_id: u32, sql: *const c_char, chunk_size: u32) ->
                     return 0;
                 }
             };
+            let _numeric = conn_guard.numeric_scope();
             conn_guard.checked_connection().and_then(|conn| {
                 if let Some(threshold) = spill_threshold_mb {
                     executor.execute_streaming_with_spill(conn, sql_str, Some(threshold))

@@ -105,12 +105,17 @@ mixin _WorkerIsolateHelpers on _WorkerIsolateState {
 
       case ConnectRequest():
         try {
-          final connId = request.timeoutMs > 0
-              ? conn.connectWithTimeout(
+          final connId = request.nativeTypes
+              ? conn.connectNativeTypes(
                   request.connectionString,
                   request.timeoutMs,
                 )
-              : conn.connect(request.connectionString);
+              : request.timeoutMs > 0
+                  ? conn.connectWithTimeout(
+                      request.connectionString,
+                      request.timeoutMs,
+                    )
+                  : conn.connect(request.connectionString);
           if (connId == 0) {
             final err = _workerError(conn);
             _sendWorkerResponse(
@@ -131,6 +136,14 @@ mixin _WorkerIsolateHelpers on _WorkerIsolateState {
               ConnectResponse(request.requestId, connId),
             );
           }
+        } on UnsupportedFeatureError catch (error) {
+          NativeCallContext.record(error);
+          _sendWorkerResponse(
+            request,
+            sendPort,
+            conn,
+            ConnectResponse(request.requestId, 0, error: error.message),
+          );
         } on Object catch (e, stack) {
           _sendWorkerResponse(
             request,

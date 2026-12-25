@@ -115,6 +115,7 @@ fn exec_query_multi_ffi(
                         return -1;
                     }
                 };
+                let _numeric = conn_guard.numeric_scope();
                 conn_guard
                     .checked_connection()
                     .and_then(|conn| execute_multi_result_with_fetch(conn, sql_str, fetch_size))
@@ -343,6 +344,7 @@ fn exec_query_multi_params_ffi(
                         return -1;
                     }
                 };
+                let _numeric = conn_guard.numeric_scope();
                 conn_guard.checked_connection().and_then(|conn| {
                     execute_multi_result_with_params_and_fetch(conn, sql_str, &params, fetch_size)
                 })

@@ -241,8 +241,8 @@ jobs:
                 | tee "$RUNNER_TEMP/batch-$reuse.log"
               grep -F 'test result: ok. 1 passed' "$RUNNER_TEMP/batch-$reuse.log"
               dart test -r expanded -j 1 --file-reporter="json:$RUNNER_TEMP/results-$reuse.json" \
-                test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart
-              check_pass_count "$RUNNER_TEMP/results-$reuse.json" 11
+                test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart test/e2e/mssql_native_types_test.dart
+              check_pass_count "$RUNNER_TEMP/results-$reuse.json" 13
             )
             ODBC_REQUIRED_TEST_DB=sqlite ODBC_TEST_DSN="Driver={SQLite3};Database=:memory:;" \
               dart test -r expanded --file-reporter="json:$RUNNER_TEMP/sqlite-$reuse.json" test/e2e/sqlite_unicode_sql_test.dart

@@ -2,7 +2,7 @@ use crate::error::{OdbcError, Result};
 use std::sync::{Mutex, TryLockError};
 
 const MAX_IDLE_BATCH_BUFFERS: usize = 2;
-const MAX_RETAINED_BATCH_CAPACITY: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_RETAINED_BATCH_CAPACITY: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct BatchBufferPool {

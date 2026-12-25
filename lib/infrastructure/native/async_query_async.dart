@@ -107,10 +107,26 @@ mixin _AsyncQueryAsync on _AsyncOdbcState, _AsyncWorkerDispatch {
     var delay = _pollBackoffMin;
     final maxDelay = pollInterval;
     OdbcError? primary;
+    // One port per wait isolates late completions across request generations.
+    final port = ReceivePort();
+    final signal = Completer<void>();
+    port.listen((_) {
+      if (!signal.isCompleted) signal.complete();
+    });
+    final notice = signal.future;
+    var subscribe = true;
 
     try {
       while (true) {
-        final status = await asyncPoll(requestId);
+        final response = await _sendRequest<IntResponse>(
+          AsyncPollRequest(
+            _nextRequestId(),
+            requestId,
+            wakeup: subscribe ? port.sendPort : null,
+          ),
+        );
+        subscribe = false;
+        final status = response.value;
 
         switch (status) {
           case 1: // ready
@@ -141,7 +157,19 @@ mixin _AsyncQueryAsync on _AsyncOdbcState, _AsyncWorkerDispatch {
               primary = cleanup;
               return null;
             }
-            await Future<void>.delayed(delay);
+            if (response.subscribed) {
+              // A dropped notice must not prevent a later poll or timeout.
+              const watchdog = Duration(milliseconds: 50);
+              final remaining = effectiveTimeout > Duration.zero
+                  ? effectiveTimeout - timeoutStopwatch.elapsed
+                  : watchdog;
+              await notice.timeout(
+                remaining < watchdog ? remaining : watchdog,
+                onTimeout: () => null,
+              );
+            } else {
+              await Future<void>.delayed(delay);
+            }
             // Double the delay on each miss, capped at maxDelay.
             if (delay < maxDelay) {
               delay = Duration(
@@ -170,6 +198,7 @@ mixin _AsyncQueryAsync on _AsyncOdbcState, _AsyncWorkerDispatch {
       );
       rethrow;
     } finally {
+      port.close();
       final captured = NativeCallContext.takeFailure();
       final failure = await cleanupNativeResources(
         [(operation: 'asyncFree', action: () => asyncFree(requestId))],

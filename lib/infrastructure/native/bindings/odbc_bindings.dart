@@ -37,3 +37,35 @@ class OdbcBindings extends _OdbcBindingsState
     _bindPool();
   }
 }
+
+typedef _Post = ffi.Pointer<
+    ffi.NativeFunction<
+        ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Dart_CObject>)>>;
+
+/// Optional entrypoints are resolved on the same handle as the query.
+extension EngineFeatures on OdbcBindings {
+  bool subscribe(int request, int port) {
+    if (!_dylib.providesSymbol('odbc_async_subscribe')) return false;
+    final register = _dylib
+        .lookup<
+            ffi.NativeFunction<
+                ffi.Int32 Function(
+                  ffi.Uint32,
+                  ffi.Int64,
+                  _Post,
+                )>>('odbc_async_subscribe')
+        .asFunction<int Function(int, int, _Post)>();
+    return register(request, port, ffi.NativeApi.postCObject) == 1;
+  }
+
+  bool get supportsNativeTypes =>
+      _dylib.providesSymbol('odbc_enable_native_types');
+
+  bool enableNativeTypes(int id) =>
+      _dylib
+          .lookup<ffi.NativeFunction<ffi.Int32 Function(ffi.Uint32)>>(
+            'odbc_enable_native_types',
+          )
+          .asFunction<int Function(int)>()(id) ==
+      0;
+}

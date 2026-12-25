@@ -200,6 +200,28 @@ pub extern "C" fn odbc_connect_with_timeout(conn_str: *const c_char, timeout_ms:
     })
 }
 
+/// Enable typed numeric results on a newly opened regular connection.
+#[no_mangle]
+pub extern "C" fn odbc_enable_native_types(conn_id: c_uint) -> c_int {
+    crate::ffi_guard_int!({
+        let Some(handles) = state::connection_handles(conn_id) else {
+            return -1;
+        };
+        let Some(conn) = handles
+            .lock()
+            .ok()
+            .and_then(|h| h.get_connection(conn_id).ok())
+        else {
+            return -1;
+        };
+        let Ok(mut guard) = conn.lock() else {
+            return -1;
+        };
+        guard.native_types = true;
+        0
+    })
+}
+
 /// Disconnect from database
 /// conn_id: connection ID returned by odbc_connect
 /// Returns: 0 on success, non-zero on failure

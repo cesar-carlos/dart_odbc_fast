@@ -1,6 +1,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -385,7 +386,12 @@ void _sendWorkerResponse(
     case IntResponse(:final value):
       _sendAdoptedResponse(
         sendPort,
-        IntResponse(response.requestId, value, failure: snapshot),
+        IntResponse(
+          response.requestId,
+          value,
+          failure: snapshot,
+          subscribed: response.subscribed,
+        ),
         response,
       );
     case BoolResponse(:final value, :final completionStatus):

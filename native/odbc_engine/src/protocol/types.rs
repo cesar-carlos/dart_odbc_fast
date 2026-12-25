@@ -38,6 +38,36 @@ pub enum OdbcType {
     Interval = 19,
 }
 
+thread_local! {
+    static NATIVE_TYPES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Cursor callbacks run synchronously on the connection's executing thread.
+/// Restore the previous mode on every return (including unwinds).
+#[must_use]
+pub(crate) struct NumericScope(bool, std::marker::PhantomData<std::rc::Rc<()>>);
+impl NumericScope {
+    pub(crate) fn enter(enabled: bool) -> Self {
+        Self(NATIVE_TYPES.replace(enabled), std::marker::PhantomData)
+    }
+}
+impl Drop for NumericScope {
+    fn drop(&mut self) {
+        NATIVE_TYPES.set(self.0);
+    }
+}
+
+pub(crate) fn float_cell(value: f64) -> CellBytes {
+    let mut bytes = CellBytes::new();
+    // FF is never a valid leading UTF-8 byte. Preserve the historical
+    // untagged eight-byte form for callers outside the opt-in mode.
+    if NATIVE_TYPES.get() {
+        bytes.push(0xff);
+    }
+    bytes.extend_from_slice(&value.to_le_bytes());
+    bytes
+}
+
 impl OdbcType {
     /// Decode from protocol binary format (enum discriminant).
     /// Unknown codes degrade to `Varchar` for forward compatibility.
@@ -92,6 +122,14 @@ impl OdbcType {
     pub fn sql_type_code_from_data_type(data_type: &odbc_api::DataType) -> i16 {
         use odbc_api::DataType;
 
+        if NATIVE_TYPES.get() {
+            match data_type {
+                DataType::Bit => return -7,
+                DataType::Real => return 7,
+                DataType::Float { .. } | DataType::Double => return 8,
+                _ => {}
+            }
+        }
         match data_type {
             DataType::Integer | DataType::SmallInt | DataType::TinyInt | DataType::Bit => 4,
             DataType::BigInt => -5,
@@ -327,6 +365,26 @@ mod tests {
             }),
             1
         );
+    }
+
+    #[test]
+    fn should_restore_numeric_mode_after_nested_executions() {
+        use odbc_api::DataType;
+        let code = OdbcType::sql_type_code_from_data_type;
+        {
+            let _scope = NumericScope::enter(true);
+            assert_eq!(code(&DataType::Double), 8);
+            assert_eq!(code(&DataType::Bit), -7);
+            assert_eq!(code(&DataType::Real), 7);
+            assert_eq!(float_cell(-0.0)[0], 255);
+            {
+                let _nested = NumericScope::enter(false);
+                assert_eq!(code(&DataType::Double), 1);
+            }
+            assert_eq!(code(&DataType::Double), 8);
+        }
+        assert_eq!(code(&DataType::Double), 1);
+        assert_eq!(code(&DataType::Bit), 4);
     }
 
     #[test]

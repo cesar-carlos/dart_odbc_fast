@@ -28,6 +28,17 @@ void main() {
       final reader = result.reader();
       expect(reader.cell(0, 'name'), 'value');
     });
+    test('should_keep_native_types_disabled_unless_requested', () {
+      expect(const ConnectionOptions().nativeTypes, isFalse);
+      for (final profile in OdbcUsageProfile.values) {
+        expect(
+          ConnectionOptions.fromUsageProfile(profile).nativeTypes,
+          isFalse,
+        );
+      }
+      expect(const ConnectionOptions(nativeTypes: true).nativeTypes, isTrue);
+    });
+
     test('exports domain pool option types', () {
       const options = PoolOptions(
         connectionTimeout: Duration(seconds: 5),

@@ -1,5 +1,120 @@
 # Performance & Reliability Notes
 
+## 5.1.0 measurements against 5.0.8
+
+[Samples, quartiles, p95, commands and validation](../benchmarks/results/perf510.json)
+cover two orders of execution (ABBA and BAAB), with Dart 3.14.3 AOT and Rust
+1.93.0 release builds on the same host. The SQL tests used a disposable SQL
+Server 2022 instance, Microsoft ODBC 13 on Windows and 18 on Linux. Compare
+versions within a platform. Each SQL scenario has 84 timed observations per
+version, after warm-up. The parser has 60 per version. Values below are
+medians in milliseconds, with 5.0.8 first.
+
+| Workload | Windows x64 | Linux x64 |
+| --- | ---: | ---: |
+| Async query, 1 integer | 15.44 → 1.76 (−89%) | 2.46 → 1.21 (−51%) |
+| Async query, 512 integers | 15.38 → 3.77 (−75%) | 5.52 → 2.95 (−47%) |
+| Two concurrent queries with 20 ms server delay | 30.73 → 22.22 (−28%) | 30.66 → 22.11 (−28%) |
+| Parser only, 4,096 timestamps repeated in groups of 64 | 54.81 → 1.27 (−98%) | 9.89 → 0.53 (−95%) |
+| FFI, 8,192 rows of four Unicode/binary pairs | 36.30 → 28.41 (−22%) | 33.28 → 25.06 (−25%) |
+
+The 1-row p95 fell from 16.08 to 2.73 ms on Windows and 2.96 to 2.14 ms
+on Linux. Linux CPU time for 84 single-row queries was about 110 ms for
+each version at 10 ms counter resolution. Short query gains mostly reflect
+less waiting. A completion notice wakes the caller, which still checks the
+native request status. Missing symbols or notifications fall back to polling
+the same request.
+
+### Workload sensitivity
+
+- For 512 distinct timestamps, the Windows median rose 32% across separate
+  processes. The typed control also rose 38%. Alternating both row decoders
+  in one AOT process reduced the observed difference to +3.4% at 512 and
+  +2.4% at 4,096, with overlapping quartiles. Distinct dates have no
+  demonstrated speedup. The cache holds one short value per temporal column
+  for the current message.
+- For 8,192 rows of four compressed text/binary pairs on Linux, the
+  median rose 6.7% and p95 rose 0.6%. The two orders gave opposite results
+  (−14.8% and +40.9%). Latency for this case is inconclusive.
+- With 65,536 rows including Unicode, binary, datetime and NULL, peak Linux
+  process RSS fell from 42.75 to 33.21 MiB uncompressed and 36.71 to
+  25.49 MiB compressed (8 fresh processes per version and encoding).
+  Caller-thread allocation calls per query fell from 393,328 to 129 and
+  393,340 to 133 respectively. Median query times fell 16% and 31%
+  (24 samples each). Encoded lengths and checksums matched.
+- The existing Rust writer and direct-vector encoders measured 1.50 and
+  1.12 ms for 10,000 × 10 cells in Criterion. This isolates the cost of
+  writing an owned vector. Bounded FFI buffers and file writers still use
+  the writer path.
+- To isolate `ConnectionOptions(nativeTypes: true)`, alternate two
+  connections to the same server with `perf510_sql.dart --paired`.
+  Separate processes gave inconsistent rankings. With 60 samples per mode
+  in the same process, summing 8,192 FLOAT values filtered by BIT took
+  14.52 → 12.18 ms on Windows and 12.24 → 9.66 ms on Linux. Small batches
+  showed no clear gain. Both modes here use 5.1.0.
+
+## Additional 5.1.0 decoding and UTF-16 measurements
+
+[Paired samples, variability, commands and checks](../benchmarks/results/perf510_cells.json)
+compare the **same development version** immediately before and after the
+decoder and text conversion changes. The [reverse patch](../benchmarks/results/perf510_baseline.patch)
+reconstructs the earlier source in a separate copy. These percentages
+cannot be added to the 5.0.8 comparison.
+
+Each SQL Server test alternated two persistent clients, reversing the
+starting order in the second run. Times include fetching and decoding 8,192
+rows, with five warmups and 15 timed queries per client in each run. Checks
+of every returned value ran after the timer stopped. The table gives
+median milliseconds per query. The percentage is the median change within
+matched pairs, so it can differ from the ratio of the two medians.
+
+| Workload | Windows x64 | Linux x64 |
+| --- | ---: | ---: |
+| Varying microseconds, row-major | 135.21 → 17.21 (-86.4%) | 29.61 → 17.11 (-45.0%) |
+| Varying microseconds, typed columns | 125.50 → 15.64 (-86.8%) | 28.86 → 12.42 (-52.5%) |
+| Varying microseconds, compressed | 133.85 → 16.70 (-87.8%) | 29.28 → 15.38 (-49.0%) |
+| FLOAT, REAL and two BIT columns, opt-in | 16.21 → 14.62 (-8.8%) | 18.18 → 14.59 (-12.6%) |
+| Same numeric query, compressed | 17.53 → 18.25 (inconclusive) | 19.01 → 20.49 (inconclusive) |
+| Four mixed Unicode columns | 25.66 → 25.70 (inconclusive) | 23.25 → 23.03 (inconclusive) |
+| Four mixed Unicode columns, compressed | 27.35 → 28.64 (inconclusive) | 25.33 → 25.65 (inconclusive) |
+| Identical timestamps, typed columns | 12.86 → 14.64 (inconclusive) | 11.66 → 11.84 (inconclusive) |
+
+### Isolated operations
+
+Dart timings are microseconds per 8,192-row column with every seventh row
+null. Rust timings are nanoseconds per short text cell. Each variant has
+70 samples per case, or 42 for timestamps. These measurements exclude SQL,
+driver and network time.
+
+| Workload | Windows x64 | Linux x64 |
+| --- | ---: | ---: |
+| Dart tagged FLOAT | 328.38 → 31.75 (-90.1%) | 304.41 → 30.36 (-89.8%) |
+| Dart binary BIT | 295.91 → 46.67 (-84.1%) | 273.80 → 39.21 (-85.4%) |
+| Dart short FLOAT text | 489.30 → 142.10 (-70.8%) | 519.57 → 122.14 (-75.2%) |
+| Dart BIT text | 311.21 → 63.30 (-79.5%) | 306.65 → 64.40 (-78.7%) |
+| Dart identical timestamps | 628.65 → 443.30 (-29.6%) | 368.49 → 274.06 (-25.7%) |
+| Dart different seconds | 107423.95 → 107346.35 (inconclusive) | 11496.93 → 12227.24 (inconclusive) |
+| Rust ASCII | 11.07 → 4.20 (-61.6%) | 16.94 → 6.84 (-59.1%) |
+| Rust accented Latin | 85.04 → 40.49 (-54.6%) | 115.74 → 49.13 (-55.5%) |
+| Rust accented Latin and emoji | 53.85 → 21.85 (-59.7%) | 80.51 → 37.46 (-55.2%) |
+| Rust Chinese and Japanese | 47.97 → 19.68 (-60.1%) | 77.72 → 39.84 (-51.3%) |
+
+The initial prototypes slowed down textual numbers and short ASCII and
+CJK cells. These cases are included as controls. The final comparison
+uses the same timestamp prefix only for local times with six fractional
+digits. Other time formats keep the existing parsing rules.
+A nominal 95% interval crossing zero is marked inconclusive. The interval
+uses order statistics and does not account for serial dependence.
+The original VARCHAR label control was rechecked after a small Windows
+slowdown. Resolving text types once per column removed that paired
+slowdown. SQL Server latency for mixed Unicode text remains inconclusive.
+
+On Linux, the first 512-row different-second control showed a 2.7% paired
+increase. Repeating the same AOT benchmark four more times gave changes
+of +1.2% at 512 and +0.9% at 8,192 across all six runs. The intervals
+include zero at the reported precision. There is no demonstrated benefit
+for different seconds.
+
 ## Choosing a read path
 
 Use the row API when the caller consumes rows. For a column-oriented calculation, keep the result typed through processing. For a scan that exceeds the application's memory budget, consume one batch at a time. Select fetch size using realistic row widths, including long text and nullable values.

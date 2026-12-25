@@ -193,6 +193,68 @@ impl ColumnarEncoder {
 
         workspace.raw.clear();
         Self::encode_column_payload(&mut workspace.raw, col_block)?;
+        Self::write_compressed_payload(output, workspace)
+    }
+
+    #[cfg(feature = "block-cursor-fetch")]
+    pub(crate) fn encode_raw_columns(
+        output: &mut Vec<u8>,
+        rows: usize,
+        columns: &mut [(crate::protocol::columnar::ColumnMetadata, Vec<u8>)],
+        compress: bool,
+        workspace: &mut ColumnarCompressionWorkspace,
+    ) -> Result<()> {
+        let count = checked_u16(columns.len(), "column count")?;
+        let rows = checked_u32(rows, "row count")?;
+        // Size from the completed column buffers, without walking cells again.
+        let mut capacity = HEADER_SIZE;
+        for (meta, bytes) in columns.iter() {
+            checked_u16(meta.name.len(), "column name length")?;
+            checked_u32(bytes.len(), "column payload length")?;
+            capacity = checked_add(capacity, 9 + meta.name.len(), "column header")?;
+            if !compress {
+                capacity = checked_add(capacity, bytes.len(), "column payload")?;
+            }
+        }
+        if compress {
+            capacity = checked_add(
+                capacity,
+                COMPRESSED_INITIAL_PAYLOAD_RESERVE_BYTES,
+                "scratch",
+            )?;
+        } else {
+            checked_u32(capacity - HEADER_SIZE, "payload size")?;
+        }
+        output.try_reserve(capacity).map_err(|_| {
+            OdbcError::ResourceLimitReached("Columnar output allocation failed".into())
+        })?;
+        let (pos, start) = Self::write_header(output, 0, count, rows, compress);
+        for (meta, bytes) in columns {
+            output.extend_from_slice(&(meta.odbc_type as u16).to_le_bytes());
+            output.extend_from_slice(
+                &checked_u16(meta.name.len(), "column name length")?.to_le_bytes(),
+            );
+            output.extend_from_slice(meta.name.as_bytes());
+            if compress {
+                std::mem::swap(&mut workspace.raw, bytes);
+                let result = Self::write_compressed_payload(output, workspace);
+                std::mem::swap(&mut workspace.raw, bytes);
+                result?;
+            } else {
+                output.push(0);
+                output.extend_from_slice(
+                    &checked_u32(bytes.len(), "column payload length")?.to_le_bytes(),
+                );
+                output.extend_from_slice(bytes);
+            }
+        }
+        Self::patch_payload_size(output, pos, start)
+    }
+
+    fn write_compressed_payload(
+        output: &mut Vec<u8>,
+        workspace: &mut ColumnarCompressionWorkspace,
+    ) -> Result<()> {
         let raw_payload_size = workspace.raw.len();
         let raw_payload_len = checked_u32(raw_payload_size, "column payload length")?;
 

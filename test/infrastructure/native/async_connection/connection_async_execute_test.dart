@@ -116,6 +116,24 @@ void main() {
       async.dispose();
     });
   });
+  test('should poll the same request on early, late or missing notifications',
+      () async {
+    final native = AsyncNativeOdbcConnection(isolateEntry: fakeWorkerNotices);
+    addTearDown(native.dispose);
+    await native.initialize();
+    expect(await native.executeAsync(1, 'early'), [1, 1, 2, 0, 0]);
+    expect(await native.executeAsync(1, 'lost'), [2, 2, 2, 1, 0]);
+    expect(
+      await native.executeAsync(
+        1,
+        'timeout',
+        timeout: const Duration(milliseconds: 10),
+      ),
+      isNull,
+    );
+    expect(await native.executeAsync(1, 'early'), [4, 4, 2, 3, 1]);
+  });
+
   group('adaptive poll backoff', () {
     test(
       'should_resolve_result_after_multiple_pending_polls',

@@ -4,8 +4,8 @@ use crate::ffi::global::*;
 use crate::ffi::*;
 use std::ffi::CString;
 use std::os::raw::{c_int, c_uint};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Barrier};
 
 use super::super::support::{next_test_invalid_id, TEST_INVALID_ID};
 
@@ -114,12 +114,8 @@ fn test_ffi_async_get_result_retry_after_buffer_too_small_preserves_data() {
 
     let request_id: u32 = next_test_invalid_id();
     let payload = vec![7u8; 2048];
-    let slot = Arc::new(AsyncRequestSlot {
-        conn_id: 0,
-        cancelled: AtomicBool::new(false),
-        outcome: Mutex::new(AsyncRequestOutcome::Ready(Ok(payload.clone()))),
-        join_handle: Mutex::new(None),
-    });
+    let slot = Arc::new(AsyncRequestSlot::new(0));
+    *slot.outcome.lock().unwrap() = AsyncRequestOutcome::Ready(Ok(payload.clone()));
 
     {
         let Some(mut async_mgr) = lock_async_requests() else {
@@ -157,12 +153,8 @@ fn test_ffi_async_get_result_marks_request_consumed_after_success() {
 
     let request_id: u32 = next_test_invalid_id();
     let payload = b"done".to_vec();
-    let slot = Arc::new(AsyncRequestSlot {
-        conn_id: 0,
-        cancelled: AtomicBool::new(false),
-        outcome: Mutex::new(AsyncRequestOutcome::Ready(Ok(payload.clone()))),
-        join_handle: Mutex::new(None),
-    });
+    let slot = Arc::new(AsyncRequestSlot::new(0));
+    *slot.outcome.lock().unwrap() = AsyncRequestOutcome::Ready(Ok(payload.clone()));
 
     {
         let Some(mut async_mgr) = lock_async_requests() else {
@@ -199,24 +191,12 @@ fn test_ffi_async_get_result_marks_request_consumed_after_success() {
 #[test]
 fn test_async_requests_free_for_connection_removes_only_matching_slots() {
     let mut manager = AsyncRequestManager::new();
-    manager.requests.insert(
-        1,
-        Arc::new(AsyncRequestSlot {
-            conn_id: 10,
-            cancelled: AtomicBool::new(false),
-            outcome: Mutex::new(AsyncRequestOutcome::Pending),
-            join_handle: Mutex::new(None),
-        }),
-    );
-    manager.requests.insert(
-        2,
-        Arc::new(AsyncRequestSlot {
-            conn_id: 20,
-            cancelled: AtomicBool::new(false),
-            outcome: Mutex::new(AsyncRequestOutcome::Pending),
-            join_handle: Mutex::new(None),
-        }),
-    );
+    manager
+        .requests
+        .insert(1, Arc::new(AsyncRequestSlot::new(10)));
+    manager
+        .requests
+        .insert(2, Arc::new(AsyncRequestSlot::new(20)));
 
     manager.free_for_connection(10);
 
@@ -250,12 +230,7 @@ fn async_requests_concurrent_init_is_lossless() {
                 let request_id = base
                     .wrapping_add(t as u32 * INSERTS_PER_THREAD)
                     .wrapping_add(i);
-                let slot = Arc::new(AsyncRequestSlot {
-                    conn_id,
-                    cancelled: AtomicBool::new(false),
-                    outcome: Mutex::new(AsyncRequestOutcome::Pending),
-                    join_handle: Mutex::new(None),
-                });
+                let slot = Arc::new(AsyncRequestSlot::new(conn_id));
                 let mut guard = lock_async_requests()
                     .expect("async_requests mutex must be acquirable from every thread");
                 guard.requests.insert(request_id, slot);

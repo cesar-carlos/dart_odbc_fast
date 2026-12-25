@@ -74,6 +74,7 @@ pub extern "C" fn odbc_exec_query(
                         return -1;
                     }
                 };
+                let _numeric = conn_guard.numeric_scope();
                 execute_query_with_cached_connection_into(&mut conn_guard, sql_str, &mut writer)
             }
             RunnableConnection::Pooled { pooled, .. } => match pooled.lock() {
