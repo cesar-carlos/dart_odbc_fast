@@ -53,6 +53,12 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
       .any((type) => type == OdbcType.timestamp || type == OdbcType.date);
   final previous =
       temporal ? List<(Uint8List, DateTime)?>.filled(columnCount, null) : null;
+  final hours = temporal
+      ? [
+          for (final type in columnTypes)
+            if (type == OdbcType.timestamp) TimestampHour() else null,
+        ]
+      : null;
   final rows = List<List<dynamic>>.generate(
     rowCount,
     (_) => List<dynamic>.filled(columnCount, null),
@@ -82,7 +88,8 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
               cellLen <= 32) {
             final last = previous[c];
             if (last != null) {
-              final cached = reuseTemporalCell(cellBytes, last.$1, last.$2);
+              final cached =
+                  reuseTemporalCell(cellBytes, last.$1, last.$2, hours?[c]);
               if (cached != null) {
                 rows[r][c] = cached;
                 continue;

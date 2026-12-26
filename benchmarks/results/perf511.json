@@ -1,0 +1,4852 @@
+{
+  "baseline": "v5.1.0 (f28bf7ab519fcddf112443e8939de3cf04402c27)",
+  "candidate": "5.1.1, current revision",
+  "host": "Intel Core Ultra 7 155H, Windows x64, Ubuntu 22.04 in Docker Desktop, local time America/Cuiaba",
+  "environment": "Dart 3.14.3 AOT, rustc 1.93.0, default features, cargo build --release --locked. SQL Server 2022 CU27 Ubuntu container. Microsoft ODBC 13 Windows and 18 Linux.",
+  "command": "python benchmarks/perf511.py OLD NEW OLD_LIBRARY NEW_LIBRARY OUT",
+  "statistics": "Times are [baseline, candidate] in microseconds. change_pct is the median of 100*(candidate/baseline-1) across matched pairs. ci95 is the nominal order-statistic interval in percentage points. by_order gives the two run medians. Intervals do not correct for serial dependence or multiple comparisons.",
+  "cells": "One typed column, NULL every seventh row. Six warm-ups then 21 temporal or 35 other samples per order, averaged over repeated frames for non-temporal cells.",
+  "sql": "Five warm-ups then 15 queries per order, nativeTypes enabled. Total includes FFI fetch and Dart decode. fetch_ and decode_ give the split. Connection setup and correctness checks excluded.",
+  "checks": [
+    "dart analyze",
+    "dart test -r expanded -j 3 test/domain test/core test/infrastructure test/application test/documentation test/hook test/public_api_exports_test.dart",
+    "dart test -r expanded -j 1 test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart test/e2e/mssql_native_types_test.dart test/application/services/odbc_service_integration_simple_test.dart",
+    "cargo test --offline --locked -p odbc_engine --lib -- --test-threads=1 --include-ignored",
+    "cargo fmt --all -- --check",
+    "cargo clippy --offline --locked --workspace --all-targets -- -D warnings",
+    "dart tool/check_ffi_exports.dart",
+    "dart pub publish --dry-run"
+  ],
+  "libraries_sha256": {
+    "windows": [
+      "443e06087231c5f17750ab8458f22d065938e3243b01bbc8a9b4c7204bd28aa3",
+      "fdfb59eb8ec1766b228669fd95aa4625977af7b1c0e5b6306ca967359d67ad33"
+    ],
+    "linux": [
+      "6603613c3bfd23f952a0aba744ca1dfa478af7286782970bc19d9ad811003b8a",
+      "d351014f98a065a731c88bb4d3ec837182a9f0916787cbb0d39349a8495a5377"
+    ]
+  },
+  "windows": {
+    "sql": {
+      "seconds_rowMajor_512": {
+        "pairs": 30,
+        "median_us": [
+          22499.0,
+          7605.0
+        ],
+        "p95_us": [
+          31881,
+          20756
+        ],
+        "change_pct": -67.41,
+        "ci95": [
+          -68.07,
+          -64.55
+        ],
+        "by_order": [
+          -67.95,
+          -60.66
+        ]
+      },
+      "fetch_seconds_rowMajor_512": {
+        "pairs": 30,
+        "median_us": [
+          6681.5,
+          7178.0
+        ],
+        "p95_us": [
+          11438,
+          19678
+        ],
+        "change_pct": 1.66,
+        "ci95": [
+          -6.75,
+          7.25
+        ],
+        "by_order": [
+          0.6,
+          7.25
+        ]
+      },
+      "decode_seconds_rowMajor_512": {
+        "pairs": 30,
+        "median_us": [
+          14913.0,
+          484.5
+        ],
+        "p95_us": [
+          21962,
+          1078
+        ],
+        "change_pct": -97.16,
+        "ci95": [
+          -97.36,
+          -96.76
+        ],
+        "by_order": [
+          -97.17,
+          -97.11
+        ]
+      },
+      "seconds_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          21831.0,
+          6936.0
+        ],
+        "p95_us": [
+          27719,
+          9428
+        ],
+        "change_pct": -67.99,
+        "ci95": [
+          -69.04,
+          -66.61
+        ],
+        "by_order": [
+          -68.77,
+          -67.24
+        ]
+      },
+      "fetch_seconds_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          6671.0,
+          6547.0
+        ],
+        "p95_us": [
+          9298,
+          9031
+        ],
+        "change_pct": -4.19,
+        "ci95": [
+          -5.84,
+          -0.43
+        ],
+        "by_order": [
+          -4.39,
+          -3.99
+        ]
+      },
+      "decode_seconds_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          15588.5,
+          392.0
+        ],
+        "p95_us": [
+          18734,
+          544
+        ],
+        "change_pct": -97.34,
+        "ci95": [
+          -97.46,
+          -97.25
+        ],
+        "by_order": [
+          -97.37,
+          -97.3
+        ]
+      },
+      "seconds_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          21631.0,
+          7514.5
+        ],
+        "p95_us": [
+          27648,
+          10969
+        ],
+        "change_pct": -65.46,
+        "ci95": [
+          -66.29,
+          -64.66
+        ],
+        "by_order": [
+          -64.66,
+          -65.86
+        ]
+      },
+      "fetch_seconds_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          7486.5,
+          7057.0
+        ],
+        "p95_us": [
+          10683,
+          10338
+        ],
+        "change_pct": -5.62,
+        "ci95": [
+          -9.62,
+          -0.6
+        ],
+        "by_order": [
+          -5.23,
+          -6.01
+        ]
+      },
+      "decode_seconds_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          14241.0,
+          488.5
+        ],
+        "p95_us": [
+          17809,
+          646
+        ],
+        "change_pct": -96.38,
+        "ci95": [
+          -96.72,
+          -96.27
+        ],
+        "by_order": [
+          -96.31,
+          -96.56
+        ]
+      },
+      "labels_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          9213.5,
+          8873.0
+        ],
+        "p95_us": [
+          14233,
+          14375
+        ],
+        "change_pct": -2.75,
+        "ci95": [
+          -9.72,
+          5.0
+        ],
+        "by_order": [
+          -7.42,
+          2.55
+        ]
+      },
+      "fetch_labels_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          8618.0,
+          8758.0
+        ],
+        "p95_us": [
+          13891,
+          14297
+        ],
+        "change_pct": 0.74,
+        "ci95": [
+          -7.66,
+          7.5
+        ],
+        "by_order": [
+          -1.25,
+          5.83
+        ]
+      },
+      "decode_labels_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          357.0,
+          89.0
+        ],
+        "p95_us": [
+          1043,
+          143
+        ],
+        "change_pct": -75.33,
+        "ci95": [
+          -78.29,
+          -71.17
+        ],
+        "by_order": [
+          -76.28,
+          -71.03
+        ]
+      },
+      "unique_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          8463.0,
+          8295.5
+        ],
+        "p95_us": [
+          13084,
+          15869
+        ],
+        "change_pct": 4.31,
+        "ci95": [
+          -4.45,
+          8.11
+        ],
+        "by_order": [
+          7.69,
+          -0.4
+        ]
+      },
+      "fetch_unique_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          7958.5,
+          7991.5
+        ],
+        "p95_us": [
+          12693,
+          14017
+        ],
+        "change_pct": 4.94,
+        "ci95": [
+          2.16,
+          11.34
+        ],
+        "by_order": [
+          9.39,
+          4.14
+        ]
+      },
+      "decode_unique_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          371.0,
+          292.5
+        ],
+        "p95_us": [
+          1123,
+          773
+        ],
+        "change_pct": -25.74,
+        "ci95": [
+          -29.29,
+          -19.46
+        ],
+        "by_order": [
+          -29.29,
+          -23.0
+        ]
+      },
+      "labels_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          9060.5,
+          8504.0
+        ],
+        "p95_us": [
+          13071,
+          10824
+        ],
+        "change_pct": -3.23,
+        "ci95": [
+          -15.86,
+          3.77
+        ],
+        "by_order": [
+          -12.73,
+          3.77
+        ]
+      },
+      "fetch_labels_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          8525.5,
+          8098.5
+        ],
+        "p95_us": [
+          12505,
+          10335
+        ],
+        "change_pct": -0.18,
+        "ci95": [
+          -12.38,
+          6.74
+        ],
+        "by_order": [
+          -8.36,
+          6.74
+        ]
+      },
+      "decode_labels_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          664.5,
+          355.5
+        ],
+        "p95_us": [
+          900,
+          609
+        ],
+        "change_pct": -45.03,
+        "ci95": [
+          -50.5,
+          -37.2
+        ],
+        "by_order": [
+          -50.19,
+          -43.61
+        ]
+      },
+      "unique_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          9688.0,
+          9662.5
+        ],
+        "p95_us": [
+          15736,
+          15441
+        ],
+        "change_pct": -3.2,
+        "ci95": [
+          -9.73,
+          2.28
+        ],
+        "by_order": [
+          -7.81,
+          -3.12
+        ]
+      },
+      "fetch_unique_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          8871.0,
+          8910.0
+        ],
+        "p95_us": [
+          14594,
+          14903
+        ],
+        "change_pct": -2.02,
+        "ci95": [
+          -9.38,
+          3.65
+        ],
+        "by_order": [
+          -6.69,
+          -0.44
+        ]
+      },
+      "decode_unique_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          806.5,
+          632.5
+        ],
+        "p95_us": [
+          1218,
+          1133
+        ],
+        "change_pct": -21.52,
+        "ci95": [
+          -28.88,
+          -13.7
+        ],
+        "by_order": [
+          -21.03,
+          -22.0
+        ]
+      },
+      "numbers_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          7145.0,
+          6690.0
+        ],
+        "p95_us": [
+          11863,
+          11588
+        ],
+        "change_pct": -5.57,
+        "ci95": [
+          -8.83,
+          1.23
+        ],
+        "by_order": [
+          -6.2,
+          -1.16
+        ]
+      },
+      "fetch_numbers_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          7120.0,
+          6665.0
+        ],
+        "p95_us": [
+          11833,
+          11563
+        ],
+        "change_pct": -5.52,
+        "ci95": [
+          -8.83,
+          -0.61
+        ],
+        "by_order": [
+          -6.14,
+          -1.17
+        ]
+      },
+      "decode_numbers_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          29.0,
+          25.5
+        ],
+        "p95_us": [
+          37,
+          290
+        ],
+        "change_pct": -11.67,
+        "ci95": [
+          -16.67,
+          -6.67
+        ],
+        "by_order": [
+          -17.86,
+          -6.9
+        ]
+      },
+      "fraction1_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          6940.0,
+          5866.5
+        ],
+        "p95_us": [
+          9939,
+          11846
+        ],
+        "change_pct": -6.91,
+        "ci95": [
+          -10.23,
+          1.3
+        ],
+        "by_order": [
+          -10.23,
+          0.76
+        ]
+      },
+      "fetch_fraction1_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          6762.0,
+          5735.0
+        ],
+        "p95_us": [
+          9760,
+          11691
+        ],
+        "change_pct": -6.33,
+        "ci95": [
+          -9.86,
+          1.1
+        ],
+        "by_order": [
+          -9.86,
+          -0.57
+        ]
+      },
+      "decode_fraction1_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          167.0,
+          134.0
+        ],
+        "p95_us": [
+          271,
+          449
+        ],
+        "change_pct": -22.23,
+        "ci95": [
+          -26.81,
+          -16.2
+        ],
+        "by_order": [
+          -22.87,
+          -21.58
+        ]
+      },
+      "fraction4_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          8615.5,
+          7544.5
+        ],
+        "p95_us": [
+          18467,
+          12825
+        ],
+        "change_pct": -5.17,
+        "ci95": [
+          -12.35,
+          -0.07
+        ],
+        "by_order": [
+          -9.25,
+          -3.5
+        ]
+      },
+      "fetch_fraction4_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          7988.5,
+          7191.0
+        ],
+        "p95_us": [
+          17801,
+          12372
+        ],
+        "change_pct": -4.19,
+        "ci95": [
+          -11.12,
+          -0.1
+        ],
+        "by_order": [
+          -7.02,
+          -2.84
+        ]
+      },
+      "decode_fraction4_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          521.0,
+          415.0
+        ],
+        "p95_us": [
+          1270,
+          1036
+        ],
+        "change_pct": -26.49,
+        "ci95": [
+          -32.51,
+          -20.71
+        ],
+        "by_order": [
+          -27.61,
+          -23.6
+        ]
+      },
+      "fraction1_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          6695.5,
+          7878.0
+        ],
+        "p95_us": [
+          18013,
+          16683
+        ],
+        "change_pct": -3.0,
+        "ci95": [
+          -7.1,
+          -0.02
+        ],
+        "by_order": [
+          -0.74,
+          -7.38
+        ]
+      },
+      "fetch_fraction1_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          6374.5,
+          7208.5
+        ],
+        "p95_us": [
+          17691,
+          15957
+        ],
+        "change_pct": -2.12,
+        "ci95": [
+          -7.69,
+          0.5
+        ],
+        "by_order": [
+          -0.42,
+          -9.8
+        ]
+      },
+      "decode_fraction1_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          278.0,
+          253.0
+        ],
+        "p95_us": [
+          518,
+          726
+        ],
+        "change_pct": -15.23,
+        "ci95": [
+          -20.15,
+          -1.51
+        ],
+        "by_order": [
+          -8.44,
+          -15.71
+        ]
+      },
+      "fraction4_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          8063.5,
+          7783.0
+        ],
+        "p95_us": [
+          12890,
+          42778
+        ],
+        "change_pct": -7.59,
+        "ci95": [
+          -11.22,
+          -2.61
+        ],
+        "by_order": [
+          -6.78,
+          -8.41
+        ]
+      },
+      "fetch_fraction4_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          7361.5,
+          7029.5
+        ],
+        "p95_us": [
+          11801,
+          41852
+        ],
+        "change_pct": -7.41,
+        "ci95": [
+          -11.71,
+          -3.51
+        ],
+        "by_order": [
+          -7.24,
+          -7.58
+        ]
+      },
+      "decode_fraction4_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          798.0,
+          709.0
+        ],
+        "p95_us": [
+          1299,
+          1115
+        ],
+        "change_pct": -8.91,
+        "ci95": [
+          -16.73,
+          2.2
+        ],
+        "by_order": [
+          -16.28,
+          -0.1
+        ]
+      },
+      "identical_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5866.5,
+          5979.0
+        ],
+        "p95_us": [
+          8056,
+          8579
+        ],
+        "change_pct": 1.78,
+        "ci95": [
+          -0.58,
+          6.75
+        ],
+        "by_order": [
+          2.44,
+          0.68
+        ]
+      },
+      "fetch_identical_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5748.0,
+          5887.5
+        ],
+        "p95_us": [
+          7872,
+          8405
+        ],
+        "change_pct": 2.03,
+        "ci95": [
+          -0.45,
+          7.67
+        ],
+        "by_order": [
+          2.85,
+          1.1
+        ]
+      },
+      "decode_identical_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          114.5,
+          89.5
+        ],
+        "p95_us": [
+          371,
+          174
+        ],
+        "change_pct": -21.17,
+        "ci95": [
+          -26.32,
+          -18.18
+        ],
+        "by_order": [
+          -20.0,
+          -21.82
+        ]
+      },
+      "seconds_rowMajor_8192": {
+        "pairs": 30,
+        "median_us": [
+          296912.5,
+          31544.0
+        ],
+        "p95_us": [
+          423704,
+          71773
+        ],
+        "change_pct": -89.69,
+        "ci95": [
+          -90.13,
+          -88.96
+        ],
+        "by_order": [
+          -90.32,
+          -88.91
+        ]
+      },
+      "fetch_seconds_rowMajor_8192": {
+        "pairs": 30,
+        "median_us": [
+          32483.0,
+          29029.5
+        ],
+        "p95_us": [
+          48600,
+          68559
+        ],
+        "change_pct": -6.38,
+        "ci95": [
+          -14.18,
+          3.12
+        ],
+        "by_order": [
+          -9.53,
+          -2.56
+        ]
+      },
+      "decode_seconds_rowMajor_8192": {
+        "pairs": 30,
+        "median_us": [
+          269783.0,
+          2333.0
+        ],
+        "p95_us": [
+          385029,
+          3218
+        ],
+        "change_pct": -99.2,
+        "ci95": [
+          -99.23,
+          -99.12
+        ],
+        "by_order": [
+          -99.2,
+          -99.22
+        ]
+      },
+      "seconds_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          296110.0,
+          26775.0
+        ],
+        "p95_us": [
+          380527,
+          57193
+        ],
+        "change_pct": -90.43,
+        "ci95": [
+          -90.81,
+          -89.65
+        ],
+        "by_order": [
+          -90.59,
+          -89.69
+        ]
+      },
+      "fetch_seconds_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          27091.5,
+          24029.5
+        ],
+        "p95_us": [
+          44853,
+          50592
+        ],
+        "change_pct": -6.32,
+        "ci95": [
+          -11.76,
+          -3.41
+        ],
+        "by_order": [
+          -3.92,
+          -7.25
+        ]
+      },
+      "decode_seconds_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          267469.5,
+          2171.5
+        ],
+        "p95_us": [
+          346564,
+          4364
+        ],
+        "change_pct": -99.19,
+        "ci95": [
+          -99.28,
+          -99.13
+        ],
+        "by_order": [
+          -99.19,
+          -99.19
+        ]
+      },
+      "seconds_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          294178.5,
+          31424.0
+        ],
+        "p95_us": [
+          399064,
+          55925
+        ],
+        "change_pct": -89.97,
+        "ci95": [
+          -90.45,
+          -88.37
+        ],
+        "by_order": [
+          -90.98,
+          -87.03
+        ]
+      },
+      "fetch_seconds_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          28401.5,
+          28772.5
+        ],
+        "p95_us": [
+          41703,
+          52785
+        ],
+        "change_pct": -0.86,
+        "ci95": [
+          -6.54,
+          6.22
+        ],
+        "by_order": [
+          -8.69,
+          26.12
+        ]
+      },
+      "decode_seconds_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          267478.5,
+          2630.0
+        ],
+        "p95_us": [
+          362199,
+          3185
+        ],
+        "change_pct": -99.09,
+        "ci95": [
+          -99.15,
+          -99.06
+        ],
+        "by_order": [
+          -99.08,
+          -99.13
+        ]
+      },
+      "labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          58349.0,
+          49460.0
+        ],
+        "p95_us": [
+          85398,
+          100958
+        ],
+        "change_pct": -1.32,
+        "ci95": [
+          -9.49,
+          3.63
+        ],
+        "by_order": [
+          -9.49,
+          3.63
+        ]
+      },
+      "fetch_labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          52133.5,
+          48410.0
+        ],
+        "p95_us": [
+          78457,
+          99712
+        ],
+        "change_pct": 9.18,
+        "ci95": [
+          2.42,
+          14.28
+        ],
+        "by_order": [
+          2.42,
+          11.72
+        ]
+      },
+      "decode_labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          5975.5,
+          1188.5
+        ],
+        "p95_us": [
+          9035,
+          1924
+        ],
+        "change_pct": -79.36,
+        "ci95": [
+          -80.62,
+          -77.79
+        ],
+        "by_order": [
+          -80.62,
+          -78.46
+        ]
+      },
+      "unique_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          46156.0,
+          47539.5
+        ],
+        "p95_us": [
+          75346,
+          74387
+        ],
+        "change_pct": -1.88,
+        "ci95": [
+          -8.26,
+          6.37
+        ],
+        "by_order": [
+          -1.53,
+          -2.24
+        ]
+      },
+      "fetch_unique_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          41142.0,
+          44348.0
+        ],
+        "p95_us": [
+          66832,
+          70443
+        ],
+        "change_pct": 0.3,
+        "ci95": [
+          -5.06,
+          6.81
+        ],
+        "by_order": [
+          1.29,
+          -0.11
+        ]
+      },
+      "decode_unique_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          5929.0,
+          3883.5
+        ],
+        "p95_us": [
+          8514,
+          7843
+        ],
+        "change_pct": -32.27,
+        "ci95": [
+          -35.27,
+          -26.97
+        ],
+        "by_order": [
+          -31.51,
+          -33.02
+        ]
+      },
+      "labels_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          61478.5,
+          56177.5
+        ],
+        "p95_us": [
+          130441,
+          98163
+        ],
+        "change_pct": -8.48,
+        "ci95": [
+          -17.33,
+          -1.09
+        ],
+        "by_order": [
+          -1.09,
+          -12.0
+        ]
+      },
+      "fetch_labels_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          53305.0,
+          53526.0
+        ],
+        "p95_us": [
+          120966,
+          94668
+        ],
+        "change_pct": 1.88,
+        "ci95": [
+          -9.14,
+          9.17
+        ],
+        "by_order": [
+          9.79,
+          -5.75
+        ]
+      },
+      "decode_labels_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          8136.5,
+          2604.5
+        ],
+        "p95_us": [
+          10899,
+          3479
+        ],
+        "change_pct": -67.18,
+        "ci95": [
+          -68.97,
+          -65.39
+        ],
+        "by_order": [
+          -68.65,
+          -67.02
+        ]
+      },
+      "unique_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          66211.5,
+          64331.5
+        ],
+        "p95_us": [
+          94473,
+          90426
+        ],
+        "change_pct": -6.87,
+        "ci95": [
+          -11.19,
+          2.86
+        ],
+        "by_order": [
+          2.86,
+          -10.21
+        ]
+      },
+      "fetch_unique_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          57692.5,
+          57628.0
+        ],
+        "p95_us": [
+          85456,
+          82460
+        ],
+        "change_pct": -4.19,
+        "ci95": [
+          -8.68,
+          11.29
+        ],
+        "by_order": [
+          8.62,
+          -7.42
+        ]
+      },
+      "decode_unique_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          8606.5,
+          6242.0
+        ],
+        "p95_us": [
+          11560,
+          9475
+        ],
+        "change_pct": -24.94,
+        "ci95": [
+          -30.37,
+          -18.76
+        ],
+        "by_order": [
+          -25.46,
+          -23.73
+        ]
+      },
+      "numbers_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          34595.5,
+          32915.0
+        ],
+        "p95_us": [
+          40838,
+          48474
+        ],
+        "change_pct": -1.57,
+        "ci95": [
+          -10.77,
+          3.57
+        ],
+        "by_order": [
+          3.57,
+          -14.57
+        ]
+      },
+      "fetch_numbers_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          34104.5,
+          32732.0
+        ],
+        "p95_us": [
+          40569,
+          48228
+        ],
+        "change_pct": -1.2,
+        "ci95": [
+          -10.8,
+          4.05
+        ],
+        "by_order": [
+          6.67,
+          -12.46
+        ]
+      },
+      "decode_numbers_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          259.5,
+          235.5
+        ],
+        "p95_us": [
+          3545,
+          391
+        ],
+        "change_pct": -6.85,
+        "ci95": [
+          -13.07,
+          5.6
+        ],
+        "by_order": [
+          -4.91,
+          -8.75
+        ]
+      },
+      "fraction1_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          32614.0,
+          29483.5
+        ],
+        "p95_us": [
+          56969,
+          40326
+        ],
+        "change_pct": -13.18,
+        "ci95": [
+          -19.42,
+          -3.61
+        ],
+        "by_order": [
+          -4.02,
+          -19.42
+        ]
+      },
+      "fetch_fraction1_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          30145.0,
+          28455.0
+        ],
+        "p95_us": [
+          55569,
+          39274
+        ],
+        "change_pct": -11.71,
+        "ci95": [
+          -17.88,
+          -2.29
+        ],
+        "by_order": [
+          -7.0,
+          -19.31
+        ]
+      },
+      "decode_fraction1_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          1506.5,
+          968.0
+        ],
+        "p95_us": [
+          2116,
+          3749
+        ],
+        "change_pct": -36.77,
+        "ci95": [
+          -45.53,
+          -32.04
+        ],
+        "by_order": [
+          -45.53,
+          -36.0
+        ]
+      },
+      "fraction4_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          63594.0,
+          49953.0
+        ],
+        "p95_us": [
+          81158,
+          77476
+        ],
+        "change_pct": -16.2,
+        "ci95": [
+          -21.48,
+          -10.62
+        ],
+        "by_order": [
+          -16.86,
+          -13.38
+        ]
+      },
+      "fetch_fraction4_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          56441.0,
+          46404.5
+        ],
+        "p95_us": [
+          75523,
+          73537
+        ],
+        "change_pct": -13.95,
+        "ci95": [
+          -18.48,
+          -10.13
+        ],
+        "by_order": [
+          -15.97,
+          -11.09
+        ]
+      },
+      "decode_fraction4_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          5866.5,
+          3797.0
+        ],
+        "p95_us": [
+          11139,
+          7225
+        ],
+        "change_pct": -36.73,
+        "ci95": [
+          -43.14,
+          -34.82
+        ],
+        "by_order": [
+          -36.74,
+          -36.71
+        ]
+      },
+      "fraction1_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          44386.5,
+          42035.0
+        ],
+        "p95_us": [
+          96400,
+          54782
+        ],
+        "change_pct": -9.82,
+        "ci95": [
+          -12.71,
+          -0.07
+        ],
+        "by_order": [
+          2.14,
+          -18.3
+        ]
+      },
+      "fetch_fraction1_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          42267.0,
+          40262.0
+        ],
+        "p95_us": [
+          93913,
+          52721
+        ],
+        "change_pct": -6.99,
+        "ci95": [
+          -12.35,
+          0.43
+        ],
+        "by_order": [
+          3.6,
+          -18.1
+        ]
+      },
+      "decode_fraction1_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          2113.0,
+          1830.0
+        ],
+        "p95_us": [
+          4247,
+          2293
+        ],
+        "change_pct": -16.52,
+        "ci95": [
+          -22.61,
+          -9.57
+        ],
+        "by_order": [
+          -22.61,
+          -9.57
+        ]
+      },
+      "fraction4_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          84849.0,
+          75103.5
+        ],
+        "p95_us": [
+          149288,
+          121150
+        ],
+        "change_pct": -13.82,
+        "ci95": [
+          -19.68,
+          -2.42
+        ],
+        "by_order": [
+          -2.49,
+          -19.68
+        ]
+      },
+      "fetch_fraction4_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          74364.0,
+          66570.5
+        ],
+        "p95_us": [
+          133518,
+          114090
+        ],
+        "change_pct": -12.77,
+        "ci95": [
+          -17.26,
+          -1.19
+        ],
+        "by_order": [
+          -1.61,
+          -16.1
+        ]
+      },
+      "decode_fraction4_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          9014.5,
+          6626.0
+        ],
+        "p95_us": [
+          15770,
+          11448
+        ],
+        "change_pct": -29.16,
+        "ci95": [
+          -38.73,
+          -21.66
+        ],
+        "by_order": [
+          -33.61,
+          -26.78
+        ]
+      },
+      "identical_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          51452.5,
+          35544.0
+        ],
+        "p95_us": [
+          76358,
+          71858
+        ],
+        "change_pct": -11.75,
+        "ci95": [
+          -29.25,
+          -3.23
+        ],
+        "by_order": [
+          -1.58,
+          -33.92
+        ]
+      },
+      "fetch_identical_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          50672.5,
+          35174.5
+        ],
+        "p95_us": [
+          75033,
+          71074
+        ],
+        "change_pct": -10.76,
+        "ci95": [
+          -28.81,
+          -0.45
+        ],
+        "by_order": [
+          3.92,
+          -33.66
+        ]
+      },
+      "decode_identical_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          780.0,
+          413.0
+        ],
+        "p95_us": [
+          4280,
+          603
+        ],
+        "change_pct": -47.77,
+        "ci95": [
+          -49.7,
+          -44.47
+        ],
+        "by_order": [
+          -46.24,
+          -48.74
+        ]
+      }
+    },
+    "cells": {
+      "f64_512": {
+        "pairs": 70,
+        "median_us": [
+          3.64765625,
+          3.3390625
+        ],
+        "p95_us": [
+          6.4140625,
+          7.7828125
+        ],
+        "change_pct": -0.42,
+        "ci95": [
+          -4.87,
+          1.92
+        ],
+        "by_order": [
+          -1.95,
+          -0.24
+        ]
+      },
+      "bit_512": {
+        "pairs": 70,
+        "median_us": [
+          3.34609375,
+          2.68828125
+        ],
+        "p95_us": [
+          5.971875,
+          4.9515625
+        ],
+        "change_pct": -19.96,
+        "ci95": [
+          -24.14,
+          -15.94
+        ],
+        "by_order": [
+          -21.65,
+          -15.94
+        ]
+      },
+      "f64Text_512": {
+        "pairs": 70,
+        "median_us": [
+          10.732812500000001,
+          10.121875
+        ],
+        "p95_us": [
+          15.821875,
+          15.9359375
+        ],
+        "change_pct": -3.5,
+        "ci95": [
+          -5.78,
+          -1.42
+        ],
+        "by_order": [
+          -3.78,
+          -3.31
+        ]
+      },
+      "bitText_512": {
+        "pairs": 70,
+        "median_us": [
+          6.028125,
+          3.0210937500000004
+        ],
+        "p95_us": [
+          11.0296875,
+          6.5296875
+        ],
+        "change_pct": -50.53,
+        "ci95": [
+          -51.69,
+          -49.3
+        ],
+        "by_order": [
+          -52.02,
+          -49.29
+        ]
+      },
+      "sameSecond_512": {
+        "pairs": 42,
+        "median_us": [
+          79.55,
+          55.65
+        ],
+        "p95_us": [
+          102.9,
+          80.8
+        ],
+        "change_pct": -33.82,
+        "ci95": [
+          -34.9,
+          -32.49
+        ],
+        "by_order": [
+          -30.74,
+          -34.83
+        ]
+      },
+      "differentSeconds_512": {
+        "pairs": 42,
+        "median_us": [
+          9858.55,
+          243.0
+        ],
+        "p95_us": [
+          11960.0,
+          463.9
+        ],
+        "change_pct": -97.53,
+        "ci95": [
+          -97.63,
+          -97.47
+        ],
+        "by_order": [
+          -97.52,
+          -97.57
+        ]
+      },
+      "identical_512": {
+        "pairs": 42,
+        "median_us": [
+          44.349999999999994,
+          27.2
+        ],
+        "p95_us": [
+          48.0,
+          33.0
+        ],
+        "change_pct": -38.62,
+        "ci95": [
+          -38.78,
+          -38.07
+        ],
+        "by_order": [
+          -38.72,
+          -38.07
+        ]
+      },
+      "intText_512": {
+        "pairs": 70,
+        "median_us": [
+          34.9484375,
+          19.188281250000003
+        ],
+        "p95_us": [
+          52.20625,
+          30.3109375
+        ],
+        "change_pct": -42.1,
+        "ci95": [
+          -44.53,
+          -38.84
+        ],
+        "by_order": [
+          -42.81,
+          -42.09
+        ]
+      },
+      "labels_512": {
+        "pairs": 70,
+        "median_us": [
+          61.765625,
+          10.743749999999999
+        ],
+        "p95_us": [
+          94.815625,
+          22.7
+        ],
+        "change_pct": -83.17,
+        "ci95": [
+          -84.13,
+          -82.18
+        ],
+        "by_order": [
+          -83.17,
+          -83.13
+        ]
+      },
+      "unique_512": {
+        "pairs": 70,
+        "median_us": [
+          65.47968750000001,
+          44.18671875
+        ],
+        "p95_us": [
+          84.4984375,
+          66.925
+        ],
+        "change_pct": -34.3,
+        "ci95": [
+          -35.54,
+          -28.64
+        ],
+        "by_order": [
+          -35.06,
+          -32.88
+        ]
+      },
+      "minutes_512": {
+        "pairs": 42,
+        "median_us": [
+          9936.95,
+          1881.95
+        ],
+        "p95_us": [
+          17418.3,
+          3276.6
+        ],
+        "change_pct": -80.75,
+        "ci95": [
+          -81.5,
+          -79.66
+        ],
+        "by_order": [
+          -80.62,
+          -81.45
+        ]
+      },
+      "hours_512": {
+        "pairs": 42,
+        "median_us": [
+          9932.45,
+          9623.05
+        ],
+        "p95_us": [
+          12781.7,
+          12553.7
+        ],
+        "change_pct": -3.16,
+        "ci95": [
+          -5.3,
+          0.02
+        ],
+        "by_order": [
+          0.02,
+          -6.61
+        ]
+      },
+      "pairs_512": {
+        "pairs": 42,
+        "median_us": [
+          9481.55,
+          9440.3
+        ],
+        "p95_us": [
+          11860.4,
+          10773.3
+        ],
+        "change_pct": 0.66,
+        "ci95": [
+          -3.6,
+          3.08
+        ],
+        "by_order": [
+          0.39,
+          0.94
+        ]
+      },
+      "f64_8192": {
+        "pairs": 70,
+        "median_us": [
+          41.375,
+          41.5
+        ],
+        "p95_us": [
+          61.075,
+          70.375
+        ],
+        "change_pct": -0.72,
+        "ci95": [
+          -2.5,
+          1.11
+        ],
+        "by_order": [
+          1.52,
+          -2.5
+        ]
+      },
+      "bit_8192": {
+        "pairs": 70,
+        "median_us": [
+          54.275000000000006,
+          40.3125
+        ],
+        "p95_us": [
+          100.95,
+          93.15
+        ],
+        "change_pct": -24.88,
+        "ci95": [
+          -29.22,
+          -19.5
+        ],
+        "by_order": [
+          -21.41,
+          -27.98
+        ]
+      },
+      "f64Text_8192": {
+        "pairs": 70,
+        "median_us": [
+          180.1875,
+          167.8
+        ],
+        "p95_us": [
+          297.175,
+          318.175
+        ],
+        "change_pct": -5.42,
+        "ci95": [
+          -6.87,
+          -3.83
+        ],
+        "by_order": [
+          -4.78,
+          -5.51
+        ]
+      },
+      "bitText_8192": {
+        "pairs": 70,
+        "median_us": [
+          101.525,
+          43.5625
+        ],
+        "p95_us": [
+          204.25,
+          139.05
+        ],
+        "change_pct": -54.9,
+        "ci95": [
+          -56.25,
+          -53.53
+        ],
+        "by_order": [
+          -55.67,
+          -54.49
+        ]
+      },
+      "sameSecond_8192": {
+        "pairs": 42,
+        "median_us": [
+          1318.1999999999998,
+          952.0
+        ],
+        "p95_us": [
+          2260.2,
+          1467.5
+        ],
+        "change_pct": -28.87,
+        "ci95": [
+          -30.99,
+          -26.47
+        ],
+        "by_order": [
+          -28.86,
+          -28.87
+        ]
+      },
+      "differentSeconds_8192": {
+        "pairs": 42,
+        "median_us": [
+          169542.2,
+          2176.3
+        ],
+        "p95_us": [
+          205660.0,
+          3813.1
+        ],
+        "change_pct": -98.73,
+        "ci95": [
+          -98.82,
+          -98.62
+        ],
+        "by_order": [
+          -98.64,
+          -98.81
+        ]
+      },
+      "identical_8192": {
+        "pairs": 42,
+        "median_us": [
+          433.5,
+          168.7
+        ],
+        "p95_us": [
+          725.5,
+          298.4
+        ],
+        "change_pct": -62.8,
+        "ci95": [
+          -64.6,
+          -57.83
+        ],
+        "by_order": [
+          -62.82,
+          -62.77
+        ]
+      },
+      "intText_8192": {
+        "pairs": 70,
+        "median_us": [
+          521.8875,
+          291.525
+        ],
+        "p95_us": [
+          865.45,
+          517.275
+        ],
+        "change_pct": -41.48,
+        "ci95": [
+          -45.89,
+          -38.75
+        ],
+        "by_order": [
+          -45.73,
+          -39.14
+        ]
+      },
+      "labels_8192": {
+        "pairs": 70,
+        "median_us": [
+          1051.4,
+          191.2375
+        ],
+        "p95_us": [
+          1559.075,
+          357.15
+        ],
+        "change_pct": -81.93,
+        "ci95": [
+          -82.88,
+          -80.02
+        ],
+        "by_order": [
+          -81.57,
+          -82.43
+        ]
+      },
+      "unique_8192": {
+        "pairs": 70,
+        "median_us": [
+          1116.6125000000002,
+          733.825
+        ],
+        "p95_us": [
+          2157.65,
+          1315.075
+        ],
+        "change_pct": -33.81,
+        "ci95": [
+          -36.8,
+          -31.32
+        ],
+        "by_order": [
+          -34.01,
+          -33.74
+        ]
+      },
+      "minutes_8192": {
+        "pairs": 42,
+        "median_us": [
+          161008.75,
+          30637.0
+        ],
+        "p95_us": [
+          180264.1,
+          36010.3
+        ],
+        "change_pct": -81.29,
+        "ci95": [
+          -81.61,
+          -80.65
+        ],
+        "by_order": [
+          -81.39,
+          -81.06
+        ]
+      },
+      "hours_8192": {
+        "pairs": 42,
+        "median_us": [
+          168212.75,
+          163927.40000000002
+        ],
+        "p95_us": [
+          198815.0,
+          203591.5
+        ],
+        "change_pct": -0.55,
+        "ci95": [
+          -3.72,
+          1.21
+        ],
+        "by_order": [
+          1.21,
+          -2.45
+        ]
+      },
+      "pairs_8192": {
+        "pairs": 42,
+        "median_us": [
+          163612.05,
+          165937.85
+        ],
+        "p95_us": [
+          183999.9,
+          190480.0
+        ],
+        "change_pct": 2.21,
+        "ci95": [
+          -1.28,
+          4.33
+        ],
+        "by_order": [
+          2.59,
+          0.73
+        ]
+      }
+    }
+  },
+  "linux": {
+    "sql": {
+      "seconds_rowMajor_512": {
+        "pairs": 30,
+        "median_us": [
+          6554.0,
+          5688.0
+        ],
+        "p95_us": [
+          10560,
+          9813
+        ],
+        "change_pct": -17.45,
+        "ci95": [
+          -20.93,
+          -2.45
+        ],
+        "by_order": [
+          -15.05,
+          -17.61
+        ]
+      },
+      "fetch_seconds_rowMajor_512": {
+        "pairs": 30,
+        "median_us": [
+          5698.0,
+          5485.0
+        ],
+        "p95_us": [
+          9538,
+          9589
+        ],
+        "change_pct": -5.42,
+        "ci95": [
+          -10.24,
+          5.76
+        ],
+        "by_order": [
+          -5.64,
+          -5.2
+        ]
+      },
+      "decode_seconds_rowMajor_512": {
+        "pairs": 30,
+        "median_us": [
+          738.0,
+          213.0
+        ],
+        "p95_us": [
+          1813,
+          422
+        ],
+        "change_pct": -74.77,
+        "ci95": [
+          -78.83,
+          -64.81
+        ],
+        "by_order": [
+          -68.27,
+          -78.83
+        ]
+      },
+      "seconds_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5991.5,
+          5548.0
+        ],
+        "p95_us": [
+          7966,
+          7463
+        ],
+        "change_pct": -6.56,
+        "ci95": [
+          -12.19,
+          -2.92
+        ],
+        "by_order": [
+          -2.92,
+          -10.3
+        ]
+      },
+      "fetch_seconds_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5537.0,
+          5428.5
+        ],
+        "p95_us": [
+          7476,
+          7339
+        ],
+        "change_pct": 0.54,
+        "ci95": [
+          -6.97,
+          11.36
+        ],
+        "by_order": [
+          11.36,
+          -2.9
+        ]
+      },
+      "decode_seconds_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          490.5,
+          106.0
+        ],
+        "p95_us": [
+          1181,
+          173
+        ],
+        "change_pct": -79.3,
+        "ci95": [
+          -82.29,
+          -77.91
+        ],
+        "by_order": [
+          -82.74,
+          -78.01
+        ]
+      },
+      "seconds_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          6477.5,
+          5756.0
+        ],
+        "p95_us": [
+          12672,
+          7645
+        ],
+        "change_pct": -14.53,
+        "ci95": [
+          -19.68,
+          -7.8
+        ],
+        "by_order": [
+          -11.71,
+          -17.29
+        ]
+      },
+      "fetch_seconds_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          5872.0,
+          5578.0
+        ],
+        "p95_us": [
+          12100,
+          7399
+        ],
+        "change_pct": -7.67,
+        "ci95": [
+          -13.11,
+          -1.66
+        ],
+        "by_order": [
+          -4.8,
+          -8.56
+        ]
+      },
+      "decode_seconds_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          596.0,
+          174.5
+        ],
+        "p95_us": [
+          1498,
+          284
+        ],
+        "change_pct": -70.16,
+        "ci95": [
+          -74.1,
+          -68.06
+        ],
+        "by_order": [
+          -72.25,
+          -69.52
+        ]
+      },
+      "labels_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          6920.5,
+          6593.5
+        ],
+        "p95_us": [
+          12250,
+          11470
+        ],
+        "change_pct": -7.67,
+        "ci95": [
+          -17.65,
+          5.27
+        ],
+        "by_order": [
+          -13.75,
+          5.27
+        ]
+      },
+      "fetch_labels_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          6488.5,
+          6487.0
+        ],
+        "p95_us": [
+          11857,
+          11356
+        ],
+        "change_pct": -4.15,
+        "ci95": [
+          -12.62,
+          9.59
+        ],
+        "by_order": [
+          -8.7,
+          9.59
+        ]
+      },
+      "decode_labels_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          364.0,
+          109.5
+        ],
+        "p95_us": [
+          1128,
+          163
+        ],
+        "change_pct": -72.75,
+        "ci95": [
+          -81.18,
+          -68.81
+        ],
+        "by_order": [
+          -80.67,
+          -68.6
+        ]
+      },
+      "unique_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          7007.5,
+          6602.0
+        ],
+        "p95_us": [
+          13067,
+          12218
+        ],
+        "change_pct": -1.47,
+        "ci95": [
+          -5.39,
+          3.99
+        ],
+        "by_order": [
+          -2.96,
+          0.61
+        ]
+      },
+      "fetch_unique_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          6585.0,
+          6178.5
+        ],
+        "p95_us": [
+          11302,
+          11910
+        ],
+        "change_pct": 2.09,
+        "ci95": [
+          -2.71,
+          13.89
+        ],
+        "by_order": [
+          2.25,
+          1.93
+        ]
+      },
+      "decode_unique_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          424.0,
+          303.5
+        ],
+        "p95_us": [
+          1289,
+          1026
+        ],
+        "change_pct": -26.34,
+        "ci95": [
+          -33.21,
+          -23.19
+        ],
+        "by_order": [
+          -24.43,
+          -29.36
+        ]
+      },
+      "labels_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          7610.0,
+          7099.0
+        ],
+        "p95_us": [
+          13330,
+          13192
+        ],
+        "change_pct": -4.43,
+        "ci95": [
+          -19.98,
+          4.16
+        ],
+        "by_order": [
+          -5.69,
+          -4.21
+        ]
+      },
+      "fetch_labels_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          6960.0,
+          6781.5
+        ],
+        "p95_us": [
+          12825,
+          12951
+        ],
+        "change_pct": -0.5,
+        "ci95": [
+          -9.29,
+          17.76
+        ],
+        "by_order": [
+          -1.3,
+          2.48
+        ]
+      },
+      "decode_labels_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          535.5,
+          215.0
+        ],
+        "p95_us": [
+          1320,
+          839
+        ],
+        "change_pct": -64.15,
+        "ci95": [
+          -68.02,
+          -55.51
+        ],
+        "by_order": [
+          -66.32,
+          -53.71
+        ]
+      },
+      "unique_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          6834.5,
+          6608.5
+        ],
+        "p95_us": [
+          10380,
+          10541
+        ],
+        "change_pct": 3.69,
+        "ci95": [
+          -6.56,
+          16.32
+        ],
+        "by_order": [
+          -0.75,
+          18.48
+        ]
+      },
+      "fetch_unique_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          6051.0,
+          6119.5
+        ],
+        "p95_us": [
+          9451,
+          10069
+        ],
+        "change_pct": 4.96,
+        "ci95": [
+          -0.63,
+          18.73
+        ],
+        "by_order": [
+          1.22,
+          22.9
+        ]
+      },
+      "decode_unique_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          564.0,
+          448.5
+        ],
+        "p95_us": [
+          1217,
+          1242
+        ],
+        "change_pct": -18.11,
+        "ci95": [
+          -30.53,
+          -8.55
+        ],
+        "by_order": [
+          -18.92,
+          -17.06
+        ]
+      },
+      "numbers_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5439.5,
+          5293.5
+        ],
+        "p95_us": [
+          7381,
+          10309
+        ],
+        "change_pct": 5.8,
+        "ci95": [
+          -7.36,
+          11.72
+        ],
+        "by_order": [
+          -1.5,
+          6.64
+        ]
+      },
+      "fetch_numbers_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5411.5,
+          5252.5
+        ],
+        "p95_us": [
+          7349,
+          10278
+        ],
+        "change_pct": 5.86,
+        "ci95": [
+          -10.02,
+          11.97
+        ],
+        "by_order": [
+          -1.44,
+          6.72
+        ]
+      },
+      "decode_numbers_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          32.0,
+          30.0
+        ],
+        "p95_us": [
+          42,
+          577
+        ],
+        "change_pct": -4.59,
+        "ci95": [
+          -6.45,
+          0.0
+        ],
+        "by_order": [
+          8.0,
+          -6.06
+        ]
+      },
+      "fraction1_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5639.0,
+          5565.5
+        ],
+        "p95_us": [
+          9196,
+          13960
+        ],
+        "change_pct": -4.83,
+        "ci95": [
+          -6.54,
+          -0.48
+        ],
+        "by_order": [
+          -6.73,
+          -0.31
+        ]
+      },
+      "fetch_fraction1_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5494.0,
+          5451.0
+        ],
+        "p95_us": [
+          9054,
+          13872
+        ],
+        "change_pct": -3.83,
+        "ci95": [
+          -6.22,
+          -0.19
+        ],
+        "by_order": [
+          -7.07,
+          0.42
+        ]
+      },
+      "decode_fraction1_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          118.5,
+          87.5
+        ],
+        "p95_us": [
+          569,
+          744
+        ],
+        "change_pct": -29.75,
+        "ci95": [
+          -37.65,
+          -23.73
+        ],
+        "by_order": [
+          -34.74,
+          -28.8
+        ]
+      },
+      "fraction4_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          7466.0,
+          7363.5
+        ],
+        "p95_us": [
+          11825,
+          11752
+        ],
+        "change_pct": -5.88,
+        "ci95": [
+          -11.89,
+          4.02
+        ],
+        "by_order": [
+          -11.53,
+          4.02
+        ]
+      },
+      "fetch_fraction4_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          7088.0,
+          6730.0
+        ],
+        "p95_us": [
+          11464,
+          11497
+        ],
+        "change_pct": -3.87,
+        "ci95": [
+          -7.91,
+          4.04
+        ],
+        "by_order": [
+          -4.61,
+          4.04
+        ]
+      },
+      "decode_fraction4_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          376.5,
+          258.5
+        ],
+        "p95_us": [
+          1169,
+          1043
+        ],
+        "change_pct": -40.52,
+        "ci95": [
+          -43.75,
+          -32.68
+        ],
+        "by_order": [
+          -41.5,
+          -36.91
+        ]
+      },
+      "fraction1_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          6364.0,
+          6066.5
+        ],
+        "p95_us": [
+          14727,
+          10183
+        ],
+        "change_pct": -5.26,
+        "ci95": [
+          -10.3,
+          4.48
+        ],
+        "by_order": [
+          -6.5,
+          0.93
+        ]
+      },
+      "fetch_fraction1_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          6108.5,
+          5916.0
+        ],
+        "p95_us": [
+          14543,
+          10025
+        ],
+        "change_pct": -2.92,
+        "ci95": [
+          -10.46,
+          5.24
+        ],
+        "by_order": [
+          -8.46,
+          2.49
+        ]
+      },
+      "decode_fraction1_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          193.0,
+          148.0
+        ],
+        "p95_us": [
+          728,
+          807
+        ],
+        "change_pct": -24.26,
+        "ci95": [
+          -29.8,
+          -19.55
+        ],
+        "by_order": [
+          -24.86,
+          -20.62
+        ]
+      },
+      "fraction4_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          8103.0,
+          7536.0
+        ],
+        "p95_us": [
+          15003,
+          15346
+        ],
+        "change_pct": -8.76,
+        "ci95": [
+          -13.63,
+          3.31
+        ],
+        "by_order": [
+          -12.91,
+          -1.92
+        ]
+      },
+      "fetch_fraction4_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          7521.5,
+          6856.5
+        ],
+        "p95_us": [
+          14487,
+          14891
+        ],
+        "change_pct": -8.17,
+        "ci95": [
+          -12.5,
+          2.32
+        ],
+        "by_order": [
+          -12.17,
+          -6.36
+        ]
+      },
+      "decode_fraction4_columnarCompressed_512": {
+        "pairs": 30,
+        "median_us": [
+          548.5,
+          439.5
+        ],
+        "p95_us": [
+          1348,
+          1267
+        ],
+        "change_pct": -33.39,
+        "ci95": [
+          -37.77,
+          -13.9
+        ],
+        "by_order": [
+          -37.77,
+          -13.9
+        ]
+      },
+      "identical_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5899.0,
+          5660.0
+        ],
+        "p95_us": [
+          11235,
+          15434
+        ],
+        "change_pct": -0.87,
+        "ci95": [
+          -11.79,
+          5.68
+        ],
+        "by_order": [
+          -12.57,
+          15.9
+        ]
+      },
+      "fetch_identical_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          5824.0,
+          5588.5
+        ],
+        "p95_us": [
+          11115,
+          15380
+        ],
+        "change_pct": -0.59,
+        "ci95": [
+          -11.37,
+          5.96
+        ],
+        "by_order": [
+          -12.27,
+          16.54
+        ]
+      },
+      "decode_identical_columnar_512": {
+        "pairs": 30,
+        "median_us": [
+          68.5,
+          52.0
+        ],
+        "p95_us": [
+          165,
+          511
+        ],
+        "change_pct": -23.94,
+        "ci95": [
+          -28.57,
+          -21.05
+        ],
+        "by_order": [
+          -25.0,
+          -23.94
+        ]
+      },
+      "seconds_rowMajor_8192": {
+        "pairs": 30,
+        "median_us": [
+          37603.0,
+          30545.5
+        ],
+        "p95_us": [
+          57702,
+          55825
+        ],
+        "change_pct": -23.39,
+        "ci95": [
+          -26.21,
+          -17.15
+        ],
+        "by_order": [
+          -28.48,
+          -22.78
+        ]
+      },
+      "fetch_seconds_rowMajor_8192": {
+        "pairs": 30,
+        "median_us": [
+          26898.5,
+          26252.5
+        ],
+        "p95_us": [
+          49034,
+          53066
+        ],
+        "change_pct": 1.72,
+        "ci95": [
+          -7.39,
+          8.99
+        ],
+        "by_order": [
+          0.55,
+          7.84
+        ]
+      },
+      "decode_seconds_rowMajor_8192": {
+        "pairs": 30,
+        "median_us": [
+          11854.0,
+          1865.5
+        ],
+        "p95_us": [
+          21508,
+          5192
+        ],
+        "change_pct": -84.46,
+        "ci95": [
+          -88.64,
+          -80.05
+        ],
+        "by_order": [
+          -84.44,
+          -84.49
+        ]
+      },
+      "seconds_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          28108.5,
+          23046.5
+        ],
+        "p95_us": [
+          35968,
+          36688
+        ],
+        "change_pct": -16.94,
+        "ci95": [
+          -20.0,
+          -4.61
+        ],
+        "by_order": [
+          -14.91,
+          -17.08
+        ]
+      },
+      "fetch_seconds_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          20342.0,
+          21492.0
+        ],
+        "p95_us": [
+          26330,
+          31441
+        ],
+        "change_pct": 2.99,
+        "ci95": [
+          -4.78,
+          12.68
+        ],
+        "by_order": [
+          -1.32,
+          5.67
+        ]
+      },
+      "decode_seconds_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          6656.0,
+          1839.5
+        ],
+        "p95_us": [
+          9555,
+          4862
+        ],
+        "change_pct": -68.89,
+        "ci95": [
+          -72.31,
+          -66.69
+        ],
+        "by_order": [
+          -68.87,
+          -72.31
+        ]
+      },
+      "seconds_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          28010.0,
+          21362.0
+        ],
+        "p95_us": [
+          38437,
+          29177
+        ],
+        "change_pct": -27.89,
+        "ci95": [
+          -30.62,
+          -24.9
+        ],
+        "by_order": [
+          -26.56,
+          -28.64
+        ]
+      },
+      "fetch_seconds_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          21479.0,
+          19839.5
+        ],
+        "p95_us": [
+          29729,
+          27636
+        ],
+        "change_pct": -10.63,
+        "ci95": [
+          -13.24,
+          -6.75
+        ],
+        "by_order": [
+          -6.75,
+          -13.24
+        ]
+      },
+      "decode_seconds_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          6928.5,
+          1076.5
+        ],
+        "p95_us": [
+          10351,
+          2000
+        ],
+        "change_pct": -84.53,
+        "ci95": [
+          -85.08,
+          -83.36
+        ],
+        "by_order": [
+          -84.5,
+          -85.98
+        ]
+      },
+      "labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          39906.5,
+          37703.5
+        ],
+        "p95_us": [
+          59736,
+          65258
+        ],
+        "change_pct": -5.51,
+        "ci95": [
+          -8.78,
+          -2.4
+        ],
+        "by_order": [
+          -8.62,
+          -3.65
+        ]
+      },
+      "fetch_labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          33678.5,
+          36734.5
+        ],
+        "p95_us": [
+          52434,
+          64089
+        ],
+        "change_pct": 7.14,
+        "ci95": [
+          1.39,
+          9.25
+        ],
+        "by_order": [
+          2.59,
+          7.79
+        ]
+      },
+      "decode_labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          5723.5,
+          1150.0
+        ],
+        "p95_us": [
+          9676,
+          1803
+        ],
+        "change_pct": -79.8,
+        "ci95": [
+          -83.08,
+          -76.43
+        ],
+        "by_order": [
+          -79.8,
+          -79.79
+        ]
+      },
+      "unique_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          48275.5,
+          54037.0
+        ],
+        "p95_us": [
+          75167,
+          78391
+        ],
+        "change_pct": -1.32,
+        "ci95": [
+          -5.48,
+          4.94
+        ],
+        "by_order": [
+          -3.29,
+          2.32
+        ]
+      },
+      "fetch_unique_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          40711.5,
+          47725.5
+        ],
+        "p95_us": [
+          62581,
+          73262
+        ],
+        "change_pct": 2.57,
+        "ci95": [
+          -3.41,
+          9.61
+        ],
+        "by_order": [
+          -0.51,
+          7.01
+        ]
+      },
+      "decode_unique_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          6855.5,
+          4933.5
+        ],
+        "p95_us": [
+          12308,
+          8110
+        ],
+        "change_pct": -31.27,
+        "ci95": [
+          -43.17,
+          -25.81
+        ],
+        "by_order": [
+          -32.86,
+          -29.07
+        ]
+      },
+      "labels_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          48177.0,
+          44989.0
+        ],
+        "p95_us": [
+          57610,
+          50793
+        ],
+        "change_pct": -7.37,
+        "ci95": [
+          -13.65,
+          0.47
+        ],
+        "by_order": [
+          -4.96,
+          -13.54
+        ]
+      },
+      "fetch_labels_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          40272.5,
+          42614.5
+        ],
+        "p95_us": [
+          49208,
+          48534
+        ],
+        "change_pct": 5.99,
+        "ci95": [
+          -2.16,
+          13.39
+        ],
+        "by_order": [
+          8.23,
+          5.13
+        ]
+      },
+      "decode_labels_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          7556.0,
+          2304.5
+        ],
+        "p95_us": [
+          13619,
+          3358
+        ],
+        "change_pct": -70.18,
+        "ci95": [
+          -72.96,
+          -67.19
+        ],
+        "by_order": [
+          -71.9,
+          -67.48
+        ]
+      },
+      "unique_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          66268.0,
+          60446.5
+        ],
+        "p95_us": [
+          78653,
+          80574
+        ],
+        "change_pct": -3.31,
+        "ci95": [
+          -9.07,
+          1.61
+        ],
+        "by_order": [
+          -0.01,
+          -4.19
+        ]
+      },
+      "fetch_unique_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          53982.0,
+          53471.0
+        ],
+        "p95_us": [
+          67363,
+          70294
+        ],
+        "change_pct": 0.98,
+        "ci95": [
+          -5.22,
+          11.56
+        ],
+        "by_order": [
+          9.21,
+          -4.79
+        ]
+      },
+      "decode_unique_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          9982.0,
+          6856.0
+        ],
+        "p95_us": [
+          15989,
+          10902
+        ],
+        "change_pct": -28.44,
+        "ci95": [
+          -34.03,
+          -21.99
+        ],
+        "by_order": [
+          -24.85,
+          -28.48
+        ]
+      },
+      "numbers_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          32492.5,
+          34035.0
+        ],
+        "p95_us": [
+          46475,
+          49927
+        ],
+        "change_pct": 0.4,
+        "ci95": [
+          -7.38,
+          16.54
+        ],
+        "by_order": [
+          9.81,
+          -3.86
+        ]
+      },
+      "fetch_numbers_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          32258.5,
+          33796.5
+        ],
+        "p95_us": [
+          45535,
+          49567
+        ],
+        "change_pct": 0.34,
+        "ci95": [
+          -7.34,
+          16.64
+        ],
+        "by_order": [
+          9.81,
+          -2.93
+        ]
+      },
+      "decode_numbers_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          225.5,
+          255.5
+        ],
+        "p95_us": [
+          2843,
+          365
+        ],
+        "change_pct": 6.3,
+        "ci95": [
+          -4.48,
+          24.38
+        ],
+        "by_order": [
+          -1.44,
+          23.35
+        ]
+      },
+      "fraction1_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          35133.0,
+          36297.5
+        ],
+        "p95_us": [
+          48099,
+          49121
+        ],
+        "change_pct": -3.91,
+        "ci95": [
+          -10.61,
+          7.38
+        ],
+        "by_order": [
+          -9.47,
+          7.38
+        ]
+      },
+      "fetch_fraction1_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          33729.5,
+          35319.0
+        ],
+        "p95_us": [
+          46189,
+          48166
+        ],
+        "change_pct": -1.74,
+        "ci95": [
+          -9.31,
+          9.88
+        ],
+        "by_order": [
+          -9.31,
+          9.88
+        ]
+      },
+      "decode_fraction1_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          1398.0,
+          980.5
+        ],
+        "p95_us": [
+          4013,
+          2231
+        ],
+        "change_pct": -31.17,
+        "ci95": [
+          -40.29,
+          -21.31
+        ],
+        "by_order": [
+          -31.29,
+          -29.79
+        ]
+      },
+      "fraction4_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          73824.5,
+          60397.5
+        ],
+        "p95_us": [
+          93117,
+          85939
+        ],
+        "change_pct": -20.96,
+        "ci95": [
+          -22.06,
+          -15.87
+        ],
+        "by_order": [
+          -15.87,
+          -21.78
+        ]
+      },
+      "fetch_fraction4_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          64296.5,
+          53859.0
+        ],
+        "p95_us": [
+          79867,
+          79767
+        ],
+        "change_pct": -15.07,
+        "ci95": [
+          -17.09,
+          -11.27
+        ],
+        "by_order": [
+          -11.27,
+          -15.93
+        ]
+      },
+      "decode_fraction4_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          9535.0,
+          5148.0
+        ],
+        "p95_us": [
+          16141,
+          10740
+        ],
+        "change_pct": -45.3,
+        "ci95": [
+          -57.76,
+          -29.78
+        ],
+        "by_order": [
+          -37.65,
+          -54.59
+        ]
+      },
+      "fraction1_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          32517.0,
+          32478.5
+        ],
+        "p95_us": [
+          44252,
+          43283
+        ],
+        "change_pct": -3.56,
+        "ci95": [
+          -5.93,
+          2.66
+        ],
+        "by_order": [
+          -4.48,
+          -2.75
+        ]
+      },
+      "fetch_fraction1_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          30209.5,
+          31186.0
+        ],
+        "p95_us": [
+          42732,
+          42242
+        ],
+        "change_pct": -1.66,
+        "ci95": [
+          -4.61,
+          7.56
+        ],
+        "by_order": [
+          -1.04,
+          -2.46
+        ]
+      },
+      "decode_fraction1_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          1697.5,
+          1202.5
+        ],
+        "p95_us": [
+          4439,
+          1539
+        ],
+        "change_pct": -35.18,
+        "ci95": [
+          -41.72,
+          -18.81
+        ],
+        "by_order": [
+          -42.4,
+          -17.06
+        ]
+      },
+      "fraction4_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          67783.0,
+          51020.0
+        ],
+        "p95_us": [
+          108337,
+          65632
+        ],
+        "change_pct": -24.46,
+        "ci95": [
+          -28.46,
+          -21.53
+        ],
+        "by_order": [
+          -25.82,
+          -21.53
+        ]
+      },
+      "fetch_fraction4_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          57952.5,
+          45603.5
+        ],
+        "p95_us": [
+          93006,
+          60701
+        ],
+        "change_pct": -20.45,
+        "ci95": [
+          -27.6,
+          -18.22
+        ],
+        "by_order": [
+          -21.51,
+          -19.39
+        ]
+      },
+      "decode_fraction4_columnarCompressed_8192": {
+        "pairs": 30,
+        "median_us": [
+          9311.0,
+          5513.5
+        ],
+        "p95_us": [
+          17025,
+          9259
+        ],
+        "change_pct": -40.41,
+        "ci95": [
+          -53.77,
+          -28.34
+        ],
+        "by_order": [
+          -54.61,
+          -28.34
+        ]
+      },
+      "identical_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          29021.5,
+          30422.0
+        ],
+        "p95_us": [
+          56124,
+          43187
+        ],
+        "change_pct": -2.98,
+        "ci95": [
+          -8.69,
+          16.62
+        ],
+        "by_order": [
+          15.15,
+          -6.73
+        ]
+      },
+      "fetch_identical_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          28400.5,
+          30034.5
+        ],
+        "p95_us": [
+          53765,
+          42901
+        ],
+        "change_pct": -2.0,
+        "ci95": [
+          -7.02,
+          18.37
+        ],
+        "by_order": [
+          16.28,
+          -4.52
+        ]
+      },
+      "decode_identical_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          647.0,
+          334.0
+        ],
+        "p95_us": [
+          2363,
+          612
+        ],
+        "change_pct": -51.53,
+        "ci95": [
+          -53.94,
+          -44.5
+        ],
+        "by_order": [
+          -51.92,
+          -45.29
+        ]
+      }
+    },
+    "cells": {
+      "f64_512": {
+        "pairs": 70,
+        "median_us": [
+          5.20496875,
+          5.1253046875
+        ],
+        "p95_us": [
+          19.138109375,
+          17.650140625
+        ],
+        "change_pct": 4.55,
+        "ci95": [
+          -6.83,
+          11.74
+        ],
+        "by_order": [
+          -1.89,
+          11.74
+        ]
+      },
+      "bit_512": {
+        "pairs": 70,
+        "median_us": [
+          10.6214609375,
+          4.0814843750000005
+        ],
+        "p95_us": [
+          31.45584375,
+          13.863578125
+        ],
+        "change_pct": -59.18,
+        "ci95": [
+          -61.19,
+          -54.68
+        ],
+        "by_order": [
+          -64.16,
+          -51.6
+        ]
+      },
+      "f64Text_512": {
+        "pairs": 70,
+        "median_us": [
+          17.57975,
+          18.4863203125
+        ],
+        "p95_us": [
+          41.036421875,
+          63.791421875
+        ],
+        "change_pct": 6.92,
+        "ci95": [
+          -2.46,
+          13.59
+        ],
+        "by_order": [
+          9.46,
+          2.78
+        ]
+      },
+      "bitText_512": {
+        "pairs": 70,
+        "median_us": [
+          10.5288515625,
+          4.846
+        ],
+        "p95_us": [
+          23.191203125,
+          15.242171875
+        ],
+        "change_pct": -52.73,
+        "ci95": [
+          -54.92,
+          -51.63
+        ],
+        "by_order": [
+          -54.49,
+          -51.28
+        ]
+      },
+      "sameSecond_512": {
+        "pairs": 42,
+        "median_us": [
+          88.7335,
+          47.846000000000004
+        ],
+        "p95_us": [
+          122.169,
+          57.404
+        ],
+        "change_pct": -44.3,
+        "ci95": [
+          -45.19,
+          -42.26
+        ],
+        "by_order": [
+          -44.26,
+          -44.33
+        ]
+      },
+      "differentSeconds_512": {
+        "pairs": 42,
+        "median_us": [
+          485.604,
+          68.89850000000001
+        ],
+        "p95_us": [
+          1098.667,
+          128.078
+        ],
+        "change_pct": -85.48,
+        "ci95": [
+          -85.91,
+          -84.66
+        ],
+        "by_order": [
+          -85.91,
+          -84.14
+        ]
+      },
+      "identical_512": {
+        "pairs": 42,
+        "median_us": [
+          40.632999999999996,
+          15.1205
+        ],
+        "p95_us": [
+          52.505,
+          22.266
+        ],
+        "change_pct": -62.02,
+        "ci95": [
+          -64.51,
+          -61.58
+        ],
+        "by_order": [
+          -61.78,
+          -62.15
+        ]
+      },
+      "intText_512": {
+        "pairs": 70,
+        "median_us": [
+          54.4465703125,
+          34.091984375
+        ],
+        "p95_us": [
+          161.673,
+          108.06221875
+        ],
+        "change_pct": -40.72,
+        "ci95": [
+          -44.34,
+          -36.19
+        ],
+        "by_order": [
+          -42.41,
+          -40.42
+        ]
+      },
+      "labels_512": {
+        "pairs": 70,
+        "median_us": [
+          103.318671875,
+          17.107921875000002
+        ],
+        "p95_us": [
+          175.571421875,
+          40.271140625
+        ],
+        "change_pct": -82.34,
+        "ci95": [
+          -84.23,
+          -81.84
+        ],
+        "by_order": [
+          -83.32,
+          -82.04
+        ]
+      },
+      "unique_512": {
+        "pairs": 70,
+        "median_us": [
+          99.028125,
+          67.8481015625
+        ],
+        "p95_us": [
+          157.063046875,
+          117.56321875
+        ],
+        "change_pct": -30.84,
+        "ci95": [
+          -37.17,
+          -24.71
+        ],
+        "by_order": [
+          -31.76,
+          -28.81
+        ]
+      },
+      "minutes_512": {
+        "pairs": 42,
+        "median_us": [
+          449.216,
+          133.08550000000002
+        ],
+        "p95_us": [
+          576.601,
+          210.396
+        ],
+        "change_pct": -70.79,
+        "ci95": [
+          -71.51,
+          -69.7
+        ],
+        "by_order": [
+          -70.29,
+          -70.88
+        ]
+      },
+      "hours_512": {
+        "pairs": 42,
+        "median_us": [
+          448.637,
+          409.321
+        ],
+        "p95_us": [
+          634.634,
+          738.244
+        ],
+        "change_pct": -5.86,
+        "ci95": [
+          -10.79,
+          -1.94
+        ],
+        "by_order": [
+          -9.71,
+          -5.75
+        ]
+      },
+      "pairs_512": {
+        "pairs": 42,
+        "median_us": [
+          478.572,
+          445.818
+        ],
+        "p95_us": [
+          662.116,
+          689.76
+        ],
+        "change_pct": -5.46,
+        "ci95": [
+          -12.3,
+          -1.27
+        ],
+        "by_order": [
+          -5.79,
+          -4.99
+        ]
+      },
+      "f64_8192": {
+        "pairs": 70,
+        "median_us": [
+          66.781875,
+          73.98175
+        ],
+        "p95_us": [
+          116.5705,
+          179.1675
+        ],
+        "change_pct": 10.09,
+        "ci95": [
+          2.26,
+          17.99
+        ],
+        "by_order": [
+          6.88,
+          14.81
+        ]
+      },
+      "bit_8192": {
+        "pairs": 70,
+        "median_us": [
+          180.77912500000002,
+          69.45349999999999
+        ],
+        "p95_us": [
+          336.57825,
+          133.8595
+        ],
+        "change_pct": -63.22,
+        "ci95": [
+          -65.24,
+          -58.86
+        ],
+        "by_order": [
+          -65.24,
+          -57.3
+        ]
+      },
+      "f64Text_8192": {
+        "pairs": 70,
+        "median_us": [
+          301.974625,
+          288.745625
+        ],
+        "p95_us": [
+          440.71325,
+          460.8975
+        ],
+        "change_pct": -4.06,
+        "ci95": [
+          -7.61,
+          0.05
+        ],
+        "by_order": [
+          -0.02,
+          -7.61
+        ]
+      },
+      "bitText_8192": {
+        "pairs": 70,
+        "median_us": [
+          154.19012500000002,
+          73.08725
+        ],
+        "p95_us": [
+          261.88025,
+          167.0605
+        ],
+        "change_pct": -51.96,
+        "ci95": [
+          -53.41,
+          -49.47
+        ],
+        "by_order": [
+          -53.41,
+          -48.67
+        ]
+      },
+      "sameSecond_8192": {
+        "pairs": 42,
+        "median_us": [
+          1395.437,
+          805.947
+        ],
+        "p95_us": [
+          2430.574,
+          1496.838
+        ],
+        "change_pct": -40.38,
+        "ci95": [
+          -43.28,
+          -38.92
+        ],
+        "by_order": [
+          -40.23,
+          -40.52
+        ]
+      },
+      "differentSeconds_8192": {
+        "pairs": 42,
+        "median_us": [
+          7468.702499999999,
+          1037.843
+        ],
+        "p95_us": [
+          11321.069,
+          3600.959
+        ],
+        "change_pct": -85.74,
+        "ci95": [
+          -87.11,
+          -84.9
+        ],
+        "by_order": [
+          -85.43,
+          -85.94
+        ]
+      },
+      "identical_8192": {
+        "pairs": 42,
+        "median_us": [
+          561.2315,
+          191.562
+        ],
+        "p95_us": [
+          845.414,
+          341.468
+        ],
+        "change_pct": -66.73,
+        "ci95": [
+          -69.13,
+          -63.58
+        ],
+        "by_order": [
+          -66.96,
+          -66.5
+        ]
+      },
+      "intText_8192": {
+        "pairs": 70,
+        "median_us": [
+          777.210375,
+          430.230125
+        ],
+        "p95_us": [
+          1417.5535,
+          661.05475
+        ],
+        "change_pct": -45.21,
+        "ci95": [
+          -47.72,
+          -41.37
+        ],
+        "by_order": [
+          -42.94,
+          -47.47
+        ]
+      },
+      "labels_8192": {
+        "pairs": 70,
+        "median_us": [
+          1404.77375,
+          262.184625
+        ],
+        "p95_us": [
+          1968.9935,
+          433.94625
+        ],
+        "change_pct": -79.75,
+        "ci95": [
+          -81.54,
+          -79.3
+        ],
+        "by_order": [
+          -81.01,
+          -79.57
+        ]
+      },
+      "unique_8192": {
+        "pairs": 70,
+        "median_us": [
+          1446.149125,
+          973.593375
+        ],
+        "p95_us": [
+          2792.77075,
+          1804.484
+        ],
+        "change_pct": -32.7,
+        "ci95": [
+          -38.45,
+          -26.92
+        ],
+        "by_order": [
+          -35.71,
+          -30.23
+        ]
+      },
+      "minutes_8192": {
+        "pairs": 42,
+        "median_us": [
+          7091.983,
+          2112.094
+        ],
+        "p95_us": [
+          12527.241,
+          4019.58
+        ],
+        "change_pct": -70.67,
+        "ci95": [
+          -73.22,
+          -68.41
+        ],
+        "by_order": [
+          -73.22,
+          -68.41
+        ]
+      },
+      "hours_8192": {
+        "pairs": 42,
+        "median_us": [
+          7111.2785,
+          7095.121999999999
+        ],
+        "p95_us": [
+          10405.201,
+          8882.822
+        ],
+        "change_pct": -4.58,
+        "ci95": [
+          -12.9,
+          11.0
+        ],
+        "by_order": [
+          -4.2,
+          -7.69
+        ]
+      },
+      "pairs_8192": {
+        "pairs": 42,
+        "median_us": [
+          6560.300499999999,
+          5982.766
+        ],
+        "p95_us": [
+          8770.536,
+          8659.372
+        ],
+        "change_pct": -2.94,
+        "ci95": [
+          -10.25,
+          1.39
+        ],
+        "by_order": [
+          -2.35,
+          -3.53
+        ]
+      }
+    },
+    "cells_recheck": {
+      "f64_512": {
+        "pairs": 70,
+        "median_us": [
+          6.711585937500001,
+          6.8466484375
+        ],
+        "p95_us": [
+          16.62115625,
+          25.4000625
+        ],
+        "change_pct": 0.7,
+        "ci95": [
+          -6.91,
+          13.3
+        ],
+        "by_order": [
+          0.59,
+          0.81
+        ]
+      },
+      "bit_512": {
+        "pairs": 70,
+        "median_us": [
+          10.843585937499999,
+          5.1378828125
+        ],
+        "p95_us": [
+          37.62734375,
+          12.038234375
+        ],
+        "change_pct": -55.67,
+        "ci95": [
+          -60.84,
+          -42.07
+        ],
+        "by_order": [
+          -58.9,
+          -52.52
+        ]
+      },
+      "f64Text_512": {
+        "pairs": 70,
+        "median_us": [
+          19.376890625,
+          19.2783828125
+        ],
+        "p95_us": [
+          48.297046875,
+          58.337515625
+        ],
+        "change_pct": 2.38,
+        "ci95": [
+          -2.73,
+          11.18
+        ],
+        "by_order": [
+          3.53,
+          -0.88
+        ]
+      },
+      "bitText_512": {
+        "pairs": 70,
+        "median_us": [
+          11.48928125,
+          5.992812499999999
+        ],
+        "p95_us": [
+          32.485296875,
+          23.712078125
+        ],
+        "change_pct": -49.53,
+        "ci95": [
+          -53.3,
+          -46.57
+        ],
+        "by_order": [
+          -50.95,
+          -48.68
+        ]
+      },
+      "sameSecond_512": {
+        "pairs": 42,
+        "median_us": [
+          87.05250000000001,
+          55.5415
+        ],
+        "p95_us": [
+          569.442,
+          149.466
+        ],
+        "change_pct": -36.75,
+        "ci95": [
+          -37.11,
+          -36.35
+        ],
+        "by_order": [
+          -37.05,
+          -36.43
+        ]
+      },
+      "differentSeconds_512": {
+        "pairs": 42,
+        "median_us": [
+          491.058,
+          70.554
+        ],
+        "p95_us": [
+          983.892,
+          117.145
+        ],
+        "change_pct": -85.82,
+        "ci95": [
+          -86.16,
+          -85.41
+        ],
+        "by_order": [
+          -86.0,
+          -85.72
+        ]
+      },
+      "identical_512": {
+        "pairs": 42,
+        "median_us": [
+          39.1695,
+          15.291
+        ],
+        "p95_us": [
+          75.503,
+          46.573
+        ],
+        "change_pct": -61.96,
+        "ci95": [
+          -63.18,
+          -58.4
+        ],
+        "by_order": [
+          -62.03,
+          -60.64
+        ]
+      },
+      "intText_512": {
+        "pairs": 70,
+        "median_us": [
+          70.45196874999999,
+          36.018257812499996
+        ],
+        "p95_us": [
+          151.858859375,
+          117.30771875
+        ],
+        "change_pct": -44.07,
+        "ci95": [
+          -53.5,
+          -37.29
+        ],
+        "by_order": [
+          -42.4,
+          -44.32
+        ]
+      },
+      "labels_512": {
+        "pairs": 70,
+        "median_us": [
+          96.2614296875,
+          18.780953125
+        ],
+        "p95_us": [
+          203.376609375,
+          53.362828125
+        ],
+        "change_pct": -82.13,
+        "ci95": [
+          -82.81,
+          -79.8
+        ],
+        "by_order": [
+          -82.23,
+          -82.07
+        ]
+      },
+      "unique_512": {
+        "pairs": 70,
+        "median_us": [
+          116.46214062499999,
+          73.5890078125
+        ],
+        "p95_us": [
+          222.661234375,
+          156.000203125
+        ],
+        "change_pct": -34.86,
+        "ci95": [
+          -41.66,
+          -29.49
+        ],
+        "by_order": [
+          -37.96,
+          -30.61
+        ]
+      },
+      "minutes_512": {
+        "pairs": 42,
+        "median_us": [
+          466.879,
+          135.56650000000002
+        ],
+        "p95_us": [
+          985.508,
+          463.431
+        ],
+        "change_pct": -71.01,
+        "ci95": [
+          -71.95,
+          -69.42
+        ],
+        "by_order": [
+          -70.55,
+          -71.09
+        ]
+      },
+      "hours_512": {
+        "pairs": 42,
+        "median_us": [
+          500.2115,
+          493.6335
+        ],
+        "p95_us": [
+          1313.639,
+          2792.01
+        ],
+        "change_pct": 0.18,
+        "ci95": [
+          -6.05,
+          9.75
+        ],
+        "by_order": [
+          -7.97,
+          9.75
+        ]
+      },
+      "pairs_512": {
+        "pairs": 42,
+        "median_us": [
+          510.06450000000007,
+          478.9285
+        ],
+        "p95_us": [
+          1530.214,
+          1427.591
+        ],
+        "change_pct": -7.47,
+        "ci95": [
+          -11.87,
+          -3.31
+        ],
+        "by_order": [
+          -6.77,
+          -8.18
+        ]
+      },
+      "f64_8192": {
+        "pairs": 70,
+        "median_us": [
+          98.345,
+          98.364625
+        ],
+        "p95_us": [
+          144.61125,
+          365.312
+        ],
+        "change_pct": -0.96,
+        "ci95": [
+          -3.91,
+          3.2
+        ],
+        "by_order": [
+          0.33,
+          -3.91
+        ]
+      },
+      "bit_8192": {
+        "pairs": 70,
+        "median_us": [
+          173.8585,
+          84.04325
+        ],
+        "p95_us": [
+          520.426,
+          457.361
+        ],
+        "change_pct": -41.11,
+        "ci95": [
+          -57.26,
+          -24.35
+        ],
+        "by_order": [
+          -54.52,
+          -28.05
+        ]
+      },
+      "f64Text_8192": {
+        "pairs": 70,
+        "median_us": [
+          323.427875,
+          336.51
+        ],
+        "p95_us": [
+          1674.1025,
+          1254.82375
+        ],
+        "change_pct": 2.55,
+        "ci95": [
+          -1.04,
+          6.83
+        ],
+        "by_order": [
+          2.42,
+          3.14
+        ]
+      },
+      "bitText_8192": {
+        "pairs": 70,
+        "median_us": [
+          201.74099999999999,
+          96.1255
+        ],
+        "p95_us": [
+          1322.111,
+          434.35925
+        ],
+        "change_pct": -53.75,
+        "ci95": [
+          -55.27,
+          -52.17
+        ],
+        "by_order": [
+          -53.82,
+          -53.06
+        ]
+      },
+      "sameSecond_8192": {
+        "pairs": 42,
+        "median_us": [
+          1562.2735,
+          944.895
+        ],
+        "p95_us": [
+          5531.489,
+          2058.306
+        ],
+        "change_pct": -46.35,
+        "ci95": [
+          -52.32,
+          -38.38
+        ],
+        "by_order": [
+          -44.12,
+          -48.57
+        ]
+      },
+      "differentSeconds_8192": {
+        "pairs": 42,
+        "median_us": [
+          9900.8705,
+          1171.38
+        ],
+        "p95_us": [
+          16247.047,
+          2446.251
+        ],
+        "change_pct": -88.49,
+        "ci95": [
+          -90.76,
+          -86.85
+        ],
+        "by_order": [
+          -88.44,
+          -90.26
+        ]
+      },
+      "identical_8192": {
+        "pairs": 42,
+        "median_us": [
+          742.643,
+          267.80600000000004
+        ],
+        "p95_us": [
+          1516.381,
+          498.524
+        ],
+        "change_pct": -68.0,
+        "ci95": [
+          -70.11,
+          -64.01
+        ],
+        "by_order": [
+          -67.95,
+          -68.04
+        ]
+      },
+      "intText_8192": {
+        "pairs": 70,
+        "median_us": [
+          1116.5639999999999,
+          556.87775
+        ],
+        "p95_us": [
+          3510.408,
+          1868.24725
+        ],
+        "change_pct": -44.72,
+        "ci95": [
+          -49.7,
+          -37.55
+        ],
+        "by_order": [
+          -44.65,
+          -44.8
+        ]
+      },
+      "labels_8192": {
+        "pairs": 70,
+        "median_us": [
+          1979.786125,
+          388.85325
+        ],
+        "p95_us": [
+          3782.7745,
+          841.134
+        ],
+        "change_pct": -80.74,
+        "ci95": [
+          -82.68,
+          -78.48
+        ],
+        "by_order": [
+          -81.85,
+          -80.21
+        ]
+      },
+      "unique_8192": {
+        "pairs": 70,
+        "median_us": [
+          2393.54475,
+          1228.218625
+        ],
+        "p95_us": [
+          3664.6335,
+          3024.6615
+        ],
+        "change_pct": -45.7,
+        "ci95": [
+          -54.65,
+          -33.96
+        ],
+        "by_order": [
+          -54.65,
+          -35.83
+        ]
+      },
+      "minutes_8192": {
+        "pairs": 42,
+        "median_us": [
+          9837.589,
+          2495.581
+        ],
+        "p95_us": [
+          15553.197,
+          10157.656
+        ],
+        "change_pct": -73.29,
+        "ci95": [
+          -75.64,
+          -69.23
+        ],
+        "by_order": [
+          -72.87,
+          -76.18
+        ]
+      },
+      "hours_8192": {
+        "pairs": 42,
+        "median_us": [
+          10308.0605,
+          8891.849
+        ],
+        "p95_us": [
+          16660.917,
+          15416.353
+        ],
+        "change_pct": 0.95,
+        "ci95": [
+          -21.91,
+          23.79
+        ],
+        "by_order": [
+          -14.59,
+          19.07
+        ]
+      },
+      "pairs_8192": {
+        "pairs": 42,
+        "median_us": [
+          9937.789499999999,
+          10378.6275
+        ],
+        "p95_us": [
+          18188.408,
+          16405.589
+        ],
+        "change_pct": 0.24,
+        "ci95": [
+          -16.32,
+          16.38
+        ],
+        "by_order": [
+          -0.15,
+          0.64
+        ]
+      }
+    },
+    "recheck_reason": "First tagged FLOAT control at 8192 rows was 10.09% slower. Repeated both orders with the same AOT executable. Change -0.96%, interval crosses zero. Inconclusive."
+  },
+  "rust_control": {
+    "method": "Only labels_columnar_8192, identical Dart 5.1.0 client, paired A/B libraries, same SQL as the main runner. See labels.dart in the raw archive.",
+    "windows": {
+      "labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          46684.5,
+          46390.0
+        ],
+        "p95_us": [
+          57936,
+          52164
+        ],
+        "change_pct": -5.9,
+        "ci95": [
+          -8.86,
+          -1.06
+        ],
+        "by_order": [
+          -7.28,
+          -2.2
+        ]
+      },
+      "fetch_labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          37157.5,
+          36695.5
+        ],
+        "p95_us": [
+          47189,
+          42505
+        ],
+        "change_pct": -5.93,
+        "ci95": [
+          -7.95,
+          -0.77
+        ],
+        "by_order": [
+          -6.43,
+          -3.04
+        ]
+      },
+      "decode_labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          9117.0,
+          8545.5
+        ],
+        "p95_us": [
+          15084,
+          13091
+        ],
+        "change_pct": -5.97,
+        "ci95": [
+          -12.45,
+          -1.13
+        ],
+        "by_order": [
+          -12.45,
+          -5.76
+        ]
+      }
+    },
+    "linux": {
+      "labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          34481.5,
+          33972.5
+        ],
+        "p95_us": [
+          40133,
+          43042
+        ],
+        "change_pct": -0.86,
+        "ci95": [
+          -4.52,
+          8.72
+        ],
+        "by_order": [
+          0.15,
+          -3.29
+        ]
+      },
+      "fetch_labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          29417.5,
+          28564.5
+        ],
+        "p95_us": [
+          33091,
+          36216
+        ],
+        "change_pct": -1.13,
+        "ci95": [
+          -4.97,
+          8.41
+        ],
+        "by_order": [
+          0.48,
+          -2.74
+        ]
+      },
+      "decode_labels_columnar_8192": {
+        "pairs": 30,
+        "median_us": [
+          4777.0,
+          4933.5
+        ],
+        "p95_us": [
+          9311,
+          8632
+        ],
+        "change_pct": -1.7,
+        "ci95": [
+          -4.86,
+          0.69
+        ],
+        "by_order": [
+          -1.69,
+          -2.66
+        ]
+      }
+    }
+  }
+}

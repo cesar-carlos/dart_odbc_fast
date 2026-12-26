@@ -186,6 +186,14 @@ bool isBlockTimestamp(Uint8List data) =>
     data[16] == 0x3a &&
     data[19] == 0x2e;
 
+// Callers check the full block length before reading any fixed offset.
+int? readAsciiPair(Uint8List b, int i) {
+  final x = b[i] - 48;
+  final y = b[i + 1] - 48;
+  if (x < 0 || x > 9 || y < 0 || y > 9) return null;
+  return 10 * x + y;
+}
+
 int? blockMicroseconds(Uint8List data) => _readAsciiDigits(data, 20, 6);
 
 /// Fast-path parse for common SQL / ISO datetime ASCII forms.
@@ -198,11 +206,11 @@ DateTime? tryParseAsciiDateTime(Uint8List data) {
   // digits directly; other driver representations retain the ISO parser.
   if (isBlockTimestamp(data)) {
     final year = _readAsciiDigits(data, 0, 4);
-    final month = _readAsciiDigits(data, 5, 2);
-    final day = _readAsciiDigits(data, 8, 2);
-    final hour = _readAsciiDigits(data, 11, 2);
-    final minute = _readAsciiDigits(data, 14, 2);
-    final second = _readAsciiDigits(data, 17, 2);
+    final month = readAsciiPair(data, 5);
+    final day = readAsciiPair(data, 8);
+    final hour = readAsciiPair(data, 11);
+    final minute = readAsciiPair(data, 14);
+    final second = readAsciiPair(data, 17);
     final fraction = blockMicroseconds(data);
     if (year != null &&
         month != null &&

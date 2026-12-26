@@ -168,6 +168,34 @@ fn copy_binary(
     Ok(())
 }
 
+// Fast paths only handle values that fit their field widths. Keep the
+// variable-width formatter for unusual years and out-of-range driver data.
+fn digit_pair(value: u16) -> [u8; 2] {
+    debug_assert!(value < 100);
+    [b'0' + (value / 10) as u8, b'0' + (value % 10) as u8]
+}
+
+fn date_bytes(year: i16, month: u16, day: u16) -> Option<[u8; 10]> {
+    if !(0..=9999).contains(&year) || month >= 100 || day >= 100 {
+        return None;
+    }
+    let [y1, y2] = digit_pair(year as u16 / 100);
+    let [y3, y4] = digit_pair(year as u16 % 100);
+    let [m1, m2] = digit_pair(month);
+    let [d1, d2] = digit_pair(day);
+    Some([y1, y2, y3, y4, b'-', m1, m2, b'-', d1, d2])
+}
+
+fn time_bytes(hour: u16, minute: u16, second: u16) -> Option<[u8; 8]> {
+    if hour >= 100 || minute >= 100 || second >= 100 {
+        return None;
+    }
+    let [h1, h2] = digit_pair(hour);
+    let [m1, m2] = digit_pair(minute);
+    let [s1, s2] = digit_pair(second);
+    Some([h1, h2, b':', m1, m2, b':', s1, s2])
+}
+
 /// Format a [`odbc_api::sys::Date`] as `YYYY-MM-DD` ASCII bytes.
 ///
 /// Matches the canonical ISO 8601 calendar-date production used across
@@ -181,6 +209,10 @@ fn copy_binary(
 /// format buffer itself. Accepts any `Extend<u8>` sink (`Vec<u8>`,
 /// [`CellBytes`], …).
 pub fn format_date_into(buf: &mut impl Extend<u8>, date: &odbc_api::sys::Date) {
+    if let Some(bytes) = date_bytes(date.year, date.month, date.day) {
+        buf.extend(bytes);
+        return;
+    }
     let _ = write!(
         AppendBytes(buf),
         "{:04}-{:02}-{:02}",
@@ -196,6 +228,10 @@ pub fn format_date_into(buf: &mut impl Extend<u8>, date: &odbc_api::sys::Date) {
 /// representations. Sub-second precision is exposed via `Timestamp`
 /// values (`TIME(7)` / `TIMETZ` round-trip via the WText fallback).
 pub fn format_time_into(buf: &mut impl Extend<u8>, time: &odbc_api::sys::Time) {
+    if let Some(bytes) = time_bytes(time.hour, time.minute, time.second) {
+        buf.extend(bytes);
+        return;
+    }
     let _ = write!(
         AppendBytes(buf),
         "{:02}:{:02}:{:02}",
@@ -215,6 +251,20 @@ pub fn format_timestamp_into(buf: &mut impl Extend<u8>, ts: &odbc_api::sys::Time
     // digits, which is intentional per the format choice documented on
     // `buffer_desc_for`.
     let micros = ts.fraction / 1_000;
+    if let (Some(date), Some(time), true) = (
+        date_bytes(ts.year, ts.month, ts.day),
+        time_bytes(ts.hour, ts.minute, ts.second),
+        micros < 1_000_000,
+    ) {
+        let [u1, u2] = digit_pair((micros / 10_000) as u16);
+        let [u3, u4] = digit_pair((micros / 100 % 100) as u16);
+        let [u5, u6] = digit_pair((micros % 100) as u16);
+        buf.extend(date);
+        buf.extend([b' ']);
+        buf.extend(time);
+        buf.extend([b'.', u1, u2, u3, u4, u5, u6]);
+        return;
+    }
     let _ = write!(
         AppendBytes(buf),
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:06}",
@@ -329,6 +379,38 @@ fn copy_wide_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_preserve_temporal_wire_bytes_when_fields_cross_layout_limits() {
+        for year in [i16::MIN, -1, 0, 1, 999, 9999, 10000, i16::MAX] {
+            for second in [0, 59, 60, 99, 100, u16::MAX] {
+                for fraction in [
+                    0,
+                    999,
+                    1000,
+                    123_456_789,
+                    999_999_999,
+                    1_000_000_000,
+                    u32::MAX,
+                ] {
+                    let mut bytes = vec![42];
+                    let ts = odbc_api::sys::Timestamp {
+                        year,
+                        month: 9,
+                        day: 30,
+                        hour: 7,
+                        minute: 8,
+                        second,
+                        fraction,
+                    };
+                    format_timestamp_into(&mut bytes, &ts);
+                    let expected =
+                        format!("*{year:04}-09-30 07:08:{second:02}.{:06}", fraction / 1000);
+                    assert_eq!(bytes, expected.as_bytes());
+                }
+            }
+        }
+    }
 
     #[test]
     fn format_date_into_renders_iso_8601_calendar_date() {

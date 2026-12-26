@@ -176,6 +176,156 @@ void main() {
       );
     });
 
+    test('should_match_local_clock_when_dense_timestamps_span_transitions', () {
+      const columns = [(name: 'ts', type: 6)];
+      final input = <String?>[
+        for (final hour in [
+          '0001-01-01 01',
+          '1969-12-31 23',
+          '2011-12-30 14',
+          '2018-11-04 00',
+          '2024-03-10 02',
+          '2024-04-07 01',
+          '2024-10-06 02',
+          '2024-11-03 01',
+          '2024-11-03 02',
+          '9999-12-31 23',
+        ]) ...[
+          for (var m = 0; m < 60; ++m) ...[
+            if (m % 7 == 0) null,
+            '$hour:${m.toString().padLeft(2, '0')}:23.654321',
+          ],
+          '$hour:59:59.999999',
+          '$hour:00:00.000000',
+        ],
+        '2024-11-03T01:30:00.000123Z',
+        '2024-11-03T01:30:00+05:30',
+      ];
+      final rows = [
+        for (final cell in input) [cell],
+      ];
+      final expected = [
+        for (final cell in input)
+          if (cell == null) null else DateTime.parse(cell),
+      ];
+      final typed = BinaryProtocolParser.parseColumnarToTyped(
+        _createColumnarV2Buffer(columns: columns, rows: rows),
+      ).column<TypedColumnObject<DateTime>>('ts');
+      final decoded = BinaryProtocolParser.parse(
+        _createTestBuffer(columns: columns, rows: rows),
+      );
+      expect(typed.values, expected);
+      expect(decoded.rows.map((row) => row.single), expected);
+    });
+
+    test('should_reject_damaged_digits_after_dense_timestamp_run', () {
+      const columns = [(name: 'dt', type: 6)];
+      for (final invalid in [
+        '2024-01-01 12:4x:01.123456',
+        '2024-01-01 12:43:0x.123456',
+        '2024-01-01 12:43:01.12345x',
+      ]) {
+        final rows = [
+          for (var i = 10; i < 50; i++) ['2024-01-01 12:$i:01.123456'],
+          [invalid],
+        ];
+        expect(
+          () => BinaryProtocolParser.parseColumnarToTyped(
+            _createColumnarV2Buffer(columns: columns, rows: rows),
+          ),
+          throwsFormatException,
+        );
+        expect(
+          BinaryProtocolParser.parse(
+            _createTestBuffer(columns: columns, rows: rows),
+          ).rows.last.single,
+          invalid,
+        );
+      }
+    });
+
+    test('should_compare_complete_labels_across_lengths_nulls_and_utf8', () {
+      final cells = <List<int>?>[
+        [],
+        [],
+        null,
+        utf8.encode('Ação 🙂'),
+        utf8.encode('Ação 🙂'),
+        [0xef, 0xbb, 0xbf, 65],
+        [255, 65],
+        [255, 65],
+        for (final size in [1, 7, 8, 9, 16, 31, 128, 129])
+          for (var j = 0; j < size; j++) ...[
+            List.filled(size, 65),
+            null,
+            List.filled(size, 65),
+            List.filled(size, 65)..[j] = 66,
+          ],
+      ];
+      for (final type in [1, 8]) {
+        final result = BinaryProtocolParser.parseColumnarToTyped(
+          _createColumnarV2Buffer(
+            columns: [(name: 'label', type: type)],
+            rows: [
+              for (final cell in cells) [cell],
+            ],
+          ),
+        );
+        expect(
+          result.column<TypedColumnObject<String>>('label').values,
+          [
+            for (final cell in cells)
+              if (cell == null)
+                null
+              else
+                utf8.decode(cell, allowMalformed: true),
+          ],
+        );
+      }
+    });
+
+    test('should_distinguish_exact_bit_words_from_prefixes_and_near_matches',
+        () {
+      const columns = [(name: 'flag', type: 13)];
+      final result = BinaryProtocolParser.parseColumnarToTyped(
+        _createColumnarV2Buffer(
+          columns: columns,
+          rows: const [
+            ['true'],
+            ['false'],
+            ['TRUE'],
+            [' False '],
+            ['1'],
+            ['0'],
+            [null],
+            [
+              [1],
+            ],
+            [
+              [0],
+            ],
+          ],
+        ),
+      );
+      expect(
+        result.column<TypedColumnObject<bool>>('flag').values,
+        [true, false, true, false, true, false, null, true, false],
+      );
+      for (final bad in ['truex', 'tRuee', 'falsx', 'ftrue', 'trux']) {
+        expect(
+          () => BinaryProtocolParser.parseColumnarToTyped(
+            _createColumnarV2Buffer(
+              columns: columns,
+              rows: [
+                [bad],
+              ],
+            ),
+          ),
+          throwsFormatException,
+        );
+      }
+    });
+
     test('should_keep_repeated_timestamps_local_to_each_column_and_frame', () {
       const a = '2024-02-29 12:00:00.123456';
       const b = '2024-02-29T12:00:00.123456Z';

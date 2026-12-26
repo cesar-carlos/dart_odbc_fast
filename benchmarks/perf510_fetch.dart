@@ -78,6 +78,70 @@ void main(List<String> args) {
         }
       }
 
+      if (Platform.environment['ODBC_BENCH_511'] == '1') {
+        for (final enc in ResultEncoding.values) {
+          measure(
+            'seconds',
+            'DATEADD(second,i,'
+                "CAST('2024-05-06T12:00:00' AS datetime2(6))) AS dt",
+            (i) => [base.add(Duration(seconds: i))],
+            enc,
+          );
+        }
+        for (final enc in [
+          ResultEncoding.columnar,
+          ResultEncoding.columnarCompressed,
+        ]) {
+          for (final grouped in [true, false]) {
+            final fields = List.generate(
+              4,
+              (j) => "CAST(N'São Paulo - filial ' + "
+                  "CAST(${grouped ? '(i-1)/64' : 'i'} AS nvarchar(10)) "
+                  'AS nvarchar(40)) AS s$j',
+            ).join(',');
+            measure(
+              grouped ? 'labels' : 'unique',
+              fields,
+              (i) => List.filled(
+                4,
+                'São Paulo - filial ${grouped ? (i - 1) ~/ 64 : i}',
+              ),
+              enc,
+            );
+          }
+        }
+        measure(
+          'numbers',
+          'i AS id, CAST(i+0.25 AS float) AS f, CAST(i%2 AS bit) AS b',
+          (i) => [i, i + 0.25, i.isOdd],
+          ResultEncoding.columnar,
+        );
+        for (final enc in [
+          ResultEncoding.columnar,
+          ResultEncoding.columnarCompressed,
+        ]) {
+          for (final count in [1, 4]) {
+            final fields = List.generate(
+              count,
+              (j) => 'DATEADD(microsecond,i,'
+                  "CAST('2024-05-06T12:00:00' AS datetime2(6))) AS dt$j",
+            ).join(',');
+            measure(
+              'fraction$count',
+              fields,
+              (i) => List.filled(count, base.add(Duration(microseconds: i))),
+              enc,
+            );
+          }
+        }
+        measure(
+          'identical',
+          "CAST('2024-05-06T12:00:00' AS datetime2(6)) AS dt",
+          (_) => [base],
+          ResultEncoding.columnar,
+        );
+        continue;
+      }
       for (final enc in [
         ResultEncoding.columnar,
         ResultEncoding.columnarCompressed,

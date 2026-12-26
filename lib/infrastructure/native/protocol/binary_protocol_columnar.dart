@@ -290,6 +290,13 @@ TypedColumn _buildTypedColumn({
   if (odbc == OdbcType.float || odbc == OdbcType.doublePrecision) {
     return _decodeFloat64Column(name: name, raw: raw, rowCount: rowCount);
   }
+  if (odbc == OdbcType.boolean) {
+    return _decodeBooleans(name, raw, rowCount);
+  }
+  if (!binaryProtocolLazyStringsActive &&
+      (odbc == OdbcType.varchar || odbc == OdbcType.nVarchar)) {
+    return _decodeStrings(name, raw, rowCount);
+  }
   return _decodeObjectColumn(
     name: name,
     odbcType: odbc,
@@ -523,38 +530,6 @@ TypedColumn _decodeObjectColumn({
         kind: kind,
         values: values,
       );
-    case TypedColumnKind.bool_:
-      final values = List<bool?>.filled(rowCount, null);
-      for (var i = 0; i < rowCount; i++) {
-        if (p >= raw.length) {
-          throw const FormatException('Columnar v2: bool column truncated');
-        }
-        if (raw[p++] == 1) continue;
-        if (p + 4 > raw.length) {
-          throw const FormatException('Columnar v2: bool len truncated');
-        }
-        final len = bd.getUint32(p, _littleEndian);
-        p += 4;
-        final end = p + len;
-        if (end > raw.length) {
-          throw const FormatException('Columnar v2: bool data truncated');
-        }
-        values[i] = len == 1 && raw[p] <= 1
-            ? raw[p] == 1
-            : tryParseAsciiBoolRange(raw, p, end) ??
-                _parseBoolText(Uint8List.sublistView(raw, p, end));
-        p = end;
-      }
-      if (p != raw.length) {
-        throw const FormatException(
-          'Columnar v2: object column not fully consumed',
-        );
-      }
-      return TypedColumnObject<bool>(
-        name: name,
-        kind: kind,
-        values: values,
-      );
     case TypedColumnKind.string:
       if (binaryProtocolLazyStringsActive) {
         final values = List<Object?>.filled(rowCount, null);
@@ -594,54 +569,14 @@ TypedColumn _decodeObjectColumn({
         values: values,
       );
     case TypedColumnKind.dateTime:
-      final values = List<DateTime?>.filled(rowCount, null);
-      Uint8List? previousBytes;
-      DateTime? previousValue;
-      var previousEnd = 0;
-      for (var i = 0; i < rowCount; i++) {
-        final bytes = readCellBytes();
-        if (bytes == null) continue;
-        if (previousValue != null &&
-            previousBytes?.length == 26 &&
-            bytes.length == 26 &&
-            _sameTimestamp(bd, previousEnd, p)) {
-          values[i] = DateTime.fromMicrosecondsSinceEpoch(
-            previousValue.microsecondsSinceEpoch,
-            isUtc: previousValue.isUtc,
-          );
-          continue;
-        }
-        final cached = previousValue != null && previousBytes != null
-            ? reuseTemporalCell(bytes, previousBytes, previousValue)
-            : null;
-        if (cached != null) {
-          values[i] = cached;
-        } else {
-          final value = _coerceDateTimeCell(
-            decodeProtocolCell(bytes, odbcType.discriminant),
-          );
-          values[i] = value;
-          previousValue = value;
-          previousBytes = bytes;
-          previousEnd = p;
-        }
-      }
-      if (p != raw.length) {
-        throw const FormatException(
-          'Columnar v2: object column not fully consumed',
-        );
-      }
-      return TypedColumnObject<DateTime>(
-        name: name,
-        kind: kind,
-        values: values,
-      );
+      return _decodeDateTimes(name, raw, rowCount, odbcType);
+    case TypedColumnKind.bool_:
     case TypedColumnKind.decimal:
     case TypedColumnKind.unknown:
     case TypedColumnKind.int32:
     case TypedColumnKind.int64:
     case TypedColumnKind.float64:
-      // Handled in [_buildTypedColumn] via [_decodeFloat64Column].
+      // Primitive types are dispatched earlier in _buildTypedColumn.
       return build(() {
         final values = List<Object?>.filled(rowCount, null);
         for (var i = 0; i < rowCount; i++) {
@@ -652,7 +587,103 @@ TypedColumn _decodeObjectColumn({
   }
 }
 
-// Both 26-byte cells have been bounds-checked by readCellBytes.
+TypedColumnObject<DateTime> _decodeDateTimes(
+  String name,
+  Uint8List raw,
+  int rowCount,
+  OdbcType type,
+) {
+  final values = List<DateTime?>.filled(rowCount, null);
+  final bd = ByteData.sublistView(raw);
+  final hour = TimestampHour();
+  Uint8List? previousBytes;
+  DateTime? previous;
+  var previousEnd = 0;
+  var canonical = false;
+  var p = 0;
+  for (var i = 0; i < rowCount; i++) {
+    if (p >= raw.length) {
+      throw const FormatException('Columnar v2: object column truncated');
+    }
+    if (raw[p++] == 1) continue;
+    if (p + 4 > raw.length) {
+      throw const FormatException('Columnar v2: varchar len truncated');
+    }
+    final len = bd.getUint32(p, _littleEndian);
+    p += 4;
+    final start = p;
+    p += len;
+    if (p > raw.length) {
+      throw const FormatException('Columnar v2: varchar data truncated');
+    }
+    if (previous != null &&
+        previousBytes?.length == 26 &&
+        len == 26 &&
+        _sameTimestamp(bd, previousEnd, p)) {
+      values[i] = DateTime.fromMicrosecondsSinceEpoch(
+        previous.microsecondsSinceEpoch,
+        isUtc: previous.isUtc,
+      );
+      continue;
+    }
+    final bytes = Uint8List.sublistView(raw, start, p);
+    if (previous != null && previousBytes != null) {
+      DateTime? cached;
+      if (canonical && isBlockTimestamp(bytes)) {
+        // Check the hour first. Sparse results usually differ here.
+        if (!_sameHour(bd, previousEnd, p)) {
+          hour.reset();
+        } else if (_sameMinuteAndSecond(bd, previousEnd, p)) {
+          final fraction = blockMicroseconds(bytes);
+          if (fraction != null) {
+            final micros = previous.microsecondsSinceEpoch;
+            cached = DateTime.fromMicrosecondsSinceEpoch(
+              micros - micros % Duration.microsecondsPerSecond + fraction,
+            );
+          }
+        } else {
+          cached = hour.reuse(bytes, previousBytes, previous);
+        }
+      } else {
+        cached = reuseTemporalCell(bytes, previousBytes, previous);
+      }
+      if (cached != null) {
+        values[i] = cached;
+        continue;
+      }
+    }
+    final value =
+        _coerceDateTimeCell(decodeProtocolCell(bytes, type.discriminant));
+    values[i] = value;
+    previous = value;
+    previousBytes = bytes;
+    previousEnd = p;
+    canonical = value != null && !value.isUtc && isBlockTimestamp(bytes);
+  }
+  if (p != raw.length) {
+    throw const FormatException(
+      'Columnar v2: object column not fully consumed',
+    );
+  }
+  return TypedColumnObject<DateTime>(
+    name: name,
+    kind: TypedColumnKind.dateTime,
+    values: values,
+  );
+}
+
+// Both 26-byte cells have already been bounds checked. Compare the first
+// 14 bytes (through HH:) and next six (mm:ss.) independently.
+bool _sameHour(ByteData data, int a, int b) =>
+    data.getUint64(a - 20, Endian.host) ==
+        data.getUint64(b - 20, Endian.host) &&
+    data.getUint64(a - 26, Endian.host) == data.getUint64(b - 26, Endian.host);
+
+bool _sameMinuteAndSecond(ByteData data, int a, int b) =>
+    data.getUint32(a - 12, Endian.host) ==
+        data.getUint32(b - 12, Endian.host) &&
+    data.getUint16(a - 8, Endian.host) == data.getUint16(b - 8, Endian.host);
+
 // Compare the fraction first so changing microseconds exit immediately.
 bool _sameTimestamp(ByteData data, int a, int b) =>
     data.getUint64(a - 8, Endian.host) == data.getUint64(b - 8, Endian.host) &&
@@ -803,4 +834,121 @@ void fillColumnarRowsIntoRowBuffer({
   if (p != raw.length) {
     throw const FormatException('Columnar v2: raw not fully consumed');
   }
+}
+
+bool _sameText(ByteData data, int a, int b, int size) {
+  var x = a;
+  var y = b;
+  var len = size;
+  while (len >= 8) {
+    x -= 8;
+    y -= 8;
+    if (data.getUint64(x, Endian.host) != data.getUint64(y, Endian.host)) {
+      return false;
+    }
+    len -= 8;
+  }
+  while (len-- > 0) {
+    if (data.getUint8(--x) != data.getUint8(--y)) return false;
+  }
+  return true;
+}
+
+TypedColumnObject<bool> _decodeBooleans(
+  String name,
+  Uint8List raw,
+  int rowCount,
+) {
+  final bd = ByteData.sublistView(raw);
+  var p = 0;
+  final values = List<bool?>.filled(rowCount, null);
+  for (var i = 0; i < rowCount; i++) {
+    if (p >= raw.length) {
+      throw const FormatException('Columnar v2: bool column truncated');
+    }
+    if (raw[p++] == 1) continue;
+    if (p + 4 > raw.length) {
+      throw const FormatException('Columnar v2: bool len truncated');
+    }
+    final len = bd.getUint32(p, _littleEndian);
+    p += 4;
+    final end = p + len;
+    if (end > raw.length) {
+      throw const FormatException('Columnar v2: bool data truncated');
+    }
+    if (len == 1 && raw[p] <= 1) {
+      values[i] = raw[p] == 1;
+    } else if (len == 4 && bd.getUint32(p, _littleEndian) == 0x65757274) {
+      values[i] = true; // ASCII true
+    } else if (len == 5 &&
+        raw[p] == 0x66 &&
+        bd.getUint32(p + 1, _littleEndian) == 0x65736c61) {
+      values[i] = false; // ASCII false
+    } else {
+      values[i] = tryParseAsciiBoolRange(raw, p, end) ??
+          _parseBoolText(Uint8List.sublistView(raw, p, end));
+    }
+    p = end;
+  }
+  if (p != raw.length) {
+    throw const FormatException(
+      'Columnar v2: object column not fully consumed',
+    );
+  }
+  return TypedColumnObject<bool>(
+    name: name,
+    kind: TypedColumnKind.bool_,
+    values: values,
+  );
+}
+
+// Compare only short, adjacent non-null labels. The previous cell stays
+// inside this column's already validated payload, never across frames.
+TypedColumnObject<String> _decodeStrings(
+  String name,
+  Uint8List raw,
+  int rowCount,
+) {
+  const maxLabelBytes = 128;
+  const decoder = Utf8Decoder(allowMalformed: true);
+  final values = List<String?>.filled(rowCount, null);
+  final bd = ByteData.sublistView(raw);
+  var p = 0;
+  var previousEnd = 0;
+  var previousLength = -1;
+  String? label;
+  for (var i = 0; i < rowCount; i++) {
+    if (p >= raw.length) {
+      throw const FormatException('Columnar v2: object column truncated');
+    }
+    if (raw[p++] == 1) continue;
+    if (p + 4 > raw.length) {
+      throw const FormatException('Columnar v2: varchar len truncated');
+    }
+    final len = bd.getUint32(p, _littleEndian);
+    p += 4;
+    final end = p + len;
+    if (end > raw.length) {
+      throw const FormatException('Columnar v2: varchar data truncated');
+    }
+    if (len != previousLength ||
+        len > maxLabelBytes ||
+        !_sameText(bd, previousEnd, end, len)) {
+      label = decoder.convert(raw, p, end);
+      previousLength = len;
+      previousEnd = end;
+    }
+    values[i] = label;
+    p = end;
+  }
+  if (p != raw.length) {
+    throw const FormatException(
+      'Columnar v2: object column not fully consumed',
+    );
+  }
+  return TypedColumnObject<String>(
+    name: name,
+    kind: TypedColumnKind.string,
+    values: values,
+  );
 }

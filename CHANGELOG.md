@@ -7,6 +7,18 @@ Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-26
+
+### Performance
+
+- Reuse local time conversions for dense sequences of SQL timestamps in
+  row-major and typed columnar results. Sparse values and irregular local
+  hours continue to use the standard date parser.
+- Write fixed-width DATE, TIME and TIMESTAMP fields directly in the Rust
+  engine, preserving wire precision and variable-width fallback formatting.
+- Reuse consecutive short VARCHAR and NVARCHAR values in eager typed columns
+  and decode common BIT values directly. Lazy strings remain independent.
+
 ## [5.1.0] - 2026-12-25
 
 ### Added

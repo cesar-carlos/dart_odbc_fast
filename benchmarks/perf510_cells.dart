@@ -54,8 +54,18 @@ void measureCells(
       'differentSeconds',
       'identical',
       'intText',
+      if (Platform.environment['ODBC_BENCH_511'] == '1') ...[
+        'labels',
+        'unique',
+        'minutes',
+        'hours',
+        'pairs',
+      ],
     ]) {
-      final stamps = kind == 'sameSecond' ||
+      final stamps = kind == 'pairs' ||
+          kind == 'minutes' ||
+          kind == 'hours' ||
+          kind == 'sameSecond' ||
           kind == 'differentSeconds' ||
           kind == 'identical';
       final type = stamps
@@ -92,14 +102,27 @@ void measureCells(
               2024,
               5,
               6,
-              12,
-              0,
-              kind == 'differentSeconds' ? i : 0,
+              kind == 'pairs'
+                  ? 12 + i ~/ 2
+                  : kind == 'hours'
+                      ? i + 12
+                      : 12,
+              kind == 'minutes' ? i : 0,
+              kind == 'pairs'
+                  ? i % 2
+                  : kind == 'differentSeconds'
+                      ? i
+                      : 0,
               0,
               kind == 'identical' ? 123456 : 123456 + i,
             );
             expected.add(dt);
             return ascii.encode(dt.toIso8601String().replaceAll('T', ' '));
+          }
+          if (kind == 'labels' || kind == 'unique') {
+            final text = 'São Paulo - filial ${kind == 'labels' ? i ~/ 64 : i}';
+            expected.add(text);
+            return utf8.encode(text);
           }
           expected.add('label$i');
           return ascii.encode('label$i');

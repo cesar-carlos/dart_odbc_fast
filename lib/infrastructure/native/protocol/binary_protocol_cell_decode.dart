@@ -11,12 +11,18 @@ import 'package:odbc_fast/infrastructure/native/protocol/protocol_byte_accumulat
 DateTime? reuseTemporalCell(
   Uint8List bytes,
   Uint8List previous,
-  DateTime time,
-) {
+  DateTime time, [
+  TimestampHour? hour,
+]) {
   if (bytes.length != previous.length || bytes.length > 32) return null;
   for (var i = 0; i < bytes.length; i++) {
     if (bytes[i] == previous[i]) continue;
-    if (i < 20 || time.isUtc || !isBlockTimestamp(bytes)) return null;
+    if (i < 14) {
+      hour?.reset();
+      return null;
+    }
+    if (time.isUtc || !isBlockTimestamp(bytes)) return null;
+    if (i < 20) return hour?.reuse(bytes, previous, time);
     final micros = blockMicroseconds(bytes);
     final oldMicros = blockMicroseconds(previous);
     if (micros == null || oldMicros == null) return null;
@@ -142,4 +148,75 @@ Object decodeProtocolText(Uint8List data) {
     return String.fromCharCodes(data);
   }
   return utf8.decode(data, allowMalformed: true);
+}
+
+/// Per-column cache for dense runs of local SQL timestamps. Only interpolate
+/// when the entire wall-clock hour has normal boundaries in the current zone.
+/// Fall back to the Dart constructor for gaps, partial hours and other formats.
+final class TimestampHour {
+  // Avoid paying for two boundary conversions in sparse series.
+  static const _warmup = 6;
+  int _remaining = _warmup;
+  DateTime? _key;
+  int? _start;
+
+  void reset() {
+    _remaining = _warmup;
+  }
+
+  DateTime? reuse(Uint8List bytes, Uint8List previous, DateTime time) {
+    if (_remaining > 0) {
+      _remaining--;
+      return null;
+    }
+    if (!isBlockTimestamp(previous)) return null;
+    final minute = readAsciiPair(bytes, 14);
+    final second = readAsciiPair(bytes, 17);
+    final fraction = blockMicroseconds(bytes);
+    if (minute == null ||
+        minute >= 60 ||
+        second == null ||
+        second >= 60 ||
+        fraction == null) {
+      return null;
+    }
+    if (!identical(_key, time)) {
+      _key = time;
+      _start = null;
+      final century = readAsciiPair(bytes, 0);
+      final year = readAsciiPair(bytes, 2);
+      final month = readAsciiPair(bytes, 5);
+      final day = readAsciiPair(bytes, 8);
+      final hour = readAsciiPair(bytes, 11);
+      if (century == null ||
+          century < 19 ||
+          year == null ||
+          month == null ||
+          day == null ||
+          hour == null) {
+        return null;
+      }
+      final y = century * 100 + year;
+      final start = DateTime(y, month, day, hour);
+      final end = DateTime(y, month, day, hour, 59, 59);
+      if (start.year != y ||
+          start.month != month ||
+          start.day != day ||
+          start.hour != hour ||
+          start.minute != 0 ||
+          start.second != 0 ||
+          end.microsecondsSinceEpoch - start.microsecondsSinceEpoch !=
+              (Duration.secondsPerHour - 1) * Duration.microsecondsPerSecond) {
+        return null;
+      }
+      _start = start.microsecondsSinceEpoch;
+    }
+    final origin = _start;
+    if (origin == null) return null;
+    return DateTime.fromMicrosecondsSinceEpoch(
+      origin +
+          (minute * 60 + second) * Duration.microsecondsPerSecond +
+          fraction,
+    );
+  }
 }

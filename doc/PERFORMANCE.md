@@ -1,5 +1,59 @@
 # Performance & Reliability Notes
 
+## 5.1.1 measurements against 5.1.0
+
+[Paired results, p95, intervals and environment](../benchmarks/results/perf511.json)
+cover Dart 3.14.3 AOT and Rust 1.93.0 release builds on one x64 host. A
+disposable SQL Server 2022 CU27 served Microsoft ODBC drivers 13 on Windows
+and 18 on Ubuntu 22.04. Times include the native fetch and Dart decoding.
+They exclude connecting, converting typed columns back to rows, and checking
+every returned value. Both clients enabled native numeric types.
+
+The table gives median milliseconds per 8,192-row query, 5.1.0 first.
+Percentages are median changes within 30 matched pairs. Two runs reversed
+the initial order, alternating clients after each pair, with five warm-ups
+per run. Each comparison changes both the engine and the parser together.
+
+| SQL Server workload | Windows | Linux |
+| --- | ---: | ---: |
+| Consecutive seconds, row-major | 296.91 → 31.54 (-89.7%) | 37.60 → 30.55 (-23.4%) |
+| Consecutive seconds, typed | 296.11 → 26.77 (-90.4%) | 28.11 → 23.05 (-16.9%) |
+| Consecutive seconds, compressed | 294.18 → 31.42 (-90.0%) | 28.01 → 21.36 (-27.9%) |
+| Four datetime2(6) columns, varying microseconds | 63.59 → 49.95 (-16.2%) | 73.82 → 60.40 (-21.0%) |
+| Same four columns, compressed | 84.85 → 75.10 (-13.8%) | 67.78 → 51.02 (-24.5%) |
+| Four Unicode labels grouped by 64 rows | 58.35 → 49.46 (-1.3%) | 39.91 → 37.70 (-5.5%) |
+| Same labels, compressed | 61.48 → 56.18 (-8.5%) | 48.18 → 44.99 (-7.4%) |
+
+The same runner measures 512-row queries and isolates the Dart decoders in
+one AOT process. These controls cover sparse and repeated timestamps, unique
+labels, numeric values and NULLs. The hour cache starts after six changes
+within one hour. Its benefit depends on the input order and local zone.
+Treat small deltas cautiously, particularly if the nominal 95% interval
+includes zero or the two orders disagree.
+
+At 8,192 rows the typed BIT text decoder took 54.9% less time on
+Windows and 52.0% less on Linux. Two timestamps per hour and small
+compressed queries with distinct labels or one timestamp column showed
+no consistent slowdown. The Linux tagged FLOAT control was 10.1% slower
+in the first isolated run and 1.0% faster in a repeat with the same
+binary. This result is inconclusive. The split up to the FFI return
+for uncompressed grouped labels was slower on both systems. This slowdown
+did not repeat when switching only the Rust library with the 5.1.0 Dart
+client (30 extra pairs, −5.9% on Windows and inconclusive on Linux). Timing
+the complete query gave an inconclusive difference on Windows and
+a reduction on Linux. Compressed grouped labels were inconclusive
+on Linux.
+
+To reproduce, extract the v5.1.0 tag and the candidate to separate paths.
+Run `dart pub get --enforce-lockfile` at each root and
+`cargo build --release --locked -p odbc_engine` in each native directory
+with separate targets. Set `ODBC_TEST_DSN` to a disposable SQL Server.
+From the candidate root run the following with absolute paths.
+
+```sh
+python benchmarks/perf511.py OLD_ROOT NEW_ROOT OLD_LIBRARY NEW_LIBRARY OUTPUT_DIR
+```
+
 ## 5.1.0 measurements against 5.0.8
 
 [Samples, quartiles, p95, commands and validation](../benchmarks/results/perf510.json)
