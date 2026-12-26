@@ -2,7 +2,20 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:odbc_fast/infrastructure/native/bindings/library_loader.dart';
+import 'package:odbc_fast/src/native_assets/native_library_resolver.dart'
+    show extractVersion;
 import 'package:test/test.dart';
+
+const _probe = '''
+import 'dart:io';
+import 'package:odbc_fast/infrastructure/native/bindings/library_loader.dart';
+void main() {
+  if (!loadOdbcLibrary().providesSymbol('odbc_init')) {
+    throw StateError('Missing engine symbol');
+  }
+  stdout.writeln('odbc_init');
+}
+''';
 
 void main() {
   final enabled = Platform.environment['ODBC_TEST_CLI_BUNDLE'] == '1';
@@ -30,6 +43,71 @@ void main() {
     expect(result.stdout.toString().trim(), 'odbc_init');
   }
 
+  test(
+    'should_load_package_cache_when_dart_run_app_has_another_version',
+    () async {
+      final home = await Directory.systemTemp.createTemp('odbc consumer ');
+      addTearDown(() => home.delete(recursive: true));
+      final source = Directory.current.uri;
+      final package = home.uri.resolve('dependency/');
+      final app = await Directory.fromUri(home.uri.resolve('app/')).create();
+      // Reproduce the published layout without a local native build.
+      for (final folder in ['lib/', 'hook/']) {
+        final dir = Directory.fromUri(source.resolve(folder));
+        await for (final file
+            in dir.list(recursive: true, followLinks: false)) {
+          if (file is! File || !file.path.endsWith('.dart')) continue;
+          final relative = file.uri.path.substring(source.path.length);
+          final target = File.fromUri(package.resolve(relative));
+          await target.parent.create(recursive: true);
+          await file.copy(target.path);
+        }
+      }
+      final manifest = await File('pubspec.yaml').copy(
+        package.resolve('pubspec.yaml').toFilePath(),
+      );
+      final version = await extractVersion(manifest) ?? fail('Missing version');
+      final name = odbcEngineLibraryFileName();
+      final platform = Platform.isWindows ? 'windows_x64' : 'linux_x64';
+      final cache = File.fromUri(
+        home.uri.resolve('.cache/odbc_fast/$version/$platform/$name'),
+      );
+      await cache.parent.create(recursive: true);
+      await File('native/target/release/$name').copy(cache.path);
+      await File.fromUri(app.uri.resolve('pubspec.yaml')).writeAsString('''
+name: cache_probe
+version: 1.0.0
+environment:
+  sdk: ^3.11.0
+dependencies:
+  odbc_fast:
+    path: ../dependency
+''');
+      await File.fromUri(app.uri.resolve('main.dart')).writeAsString(_probe);
+      final get = await Process.run(
+        Platform.resolvedExecutable,
+        ['pub', 'get', '--offline'],
+        workingDirectory: app.path,
+      );
+      expect(get.exitCode, 0, reason: '${get.stdout}\n${get.stderr}');
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        ['run', 'main.dart'],
+        workingDirectory: app.path,
+        environment: {
+          'HOME': home.path,
+          'USERPROFILE': home.path,
+          'ODBC_FAST_NATIVE_LIBRARY': '',
+          'ODBC_FAST_SKIP_DOWNLOAD': 'true',
+        },
+      );
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(result.stdout.toString().trim().split('\n').last, 'odbc_init');
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+    skip: enabled ? false : 'Set ODBC_TEST_CLI_BUNDLE=1 with a release build',
+  );
+
   group(
     'CLI deployment',
     () {
@@ -55,16 +133,7 @@ dependencies:
     path: '${package.toFilePath().replaceAll("'", "''")}'
 ''');
         await File.fromUri(project.uri.resolve('bin/demo.dart'))
-            .writeAsString('''
-import 'dart:io';
-import 'package:odbc_fast/infrastructure/native/bindings/library_loader.dart';
-void main() {
-  if (!loadOdbcLibrary().providesSymbol('odbc_init')) {
-    throw StateError('Missing engine symbol');
-  }
-  stdout.writeln('odbc_init');
-}
-''');
+            .writeAsString(_probe);
         for (final args in [
           ['pub', 'get', '--offline'],
           [

@@ -95,6 +95,9 @@ The [loader](../lib/infrastructure/native/bindings/library_loader.dart) selects:
 
 Local candidates are workspace then crate-local release directories under the
 working directory, then the root found by walking up to `pubspec.yaml`.
+For `dart run`, the loader uses the active isolate's package configuration to
+find the installed `odbc_fast` manifest. The cache key is the version of
+`odbc_fast`, even if the application has a different version or omits it.
 No manual copy is needed for a normal workspace build.
 
 ### Build hook (`hook/build.dart`)

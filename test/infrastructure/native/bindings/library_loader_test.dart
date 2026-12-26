@@ -1,10 +1,53 @@
 import 'dart:io';
 
 import 'package:odbc_fast/infrastructure/native/bindings/library_loader.dart';
+import 'package:odbc_fast/src/native_assets/native_library_resolver.dart'
+    show extractVersion;
 import 'package:test/test.dart';
 
 void main() {
   group('library_loader', () {
+    group('dependency cache', () {
+      late Directory home;
+      late Directory app;
+      late String version;
+      File cached(String key) {
+        final platform = Platform.isWindows ? 'windows_x64' : 'linux_x64';
+        final name = odbcEngineLibraryFileName();
+        return File.fromUri(
+          home.uri.resolve('.cache/odbc_fast/$key/$platform/$name'),
+        )..createSync(recursive: true);
+      }
+
+      String? resolve() => resolvePreferredOdbcEngineFilePath(
+            cwd: app.path,
+            environment: {'USERPROFILE': home.path, 'HOME': home.path},
+          );
+
+      setUp(() async {
+        home = await Directory.systemTemp.createTemp('engine cache ');
+        addTearDown(() => home.delete(recursive: true));
+        app = await Directory.fromUri(home.uri.resolve('app/')).create();
+        version = await extractVersion(File('pubspec.yaml')) ??
+            fail('Expected a version in the package manifest');
+      });
+
+      test('should_use_dependency_version_when_app_is_unversioned', () {
+        File.fromUri(app.uri.resolve('pubspec.yaml'))
+            .writeAsStringSync('name: consumer\n');
+        final engine = cached(version);
+        expect(resolve(), engine.path);
+      });
+
+      test('should_ignore_other_versions_when_dependency_cache_is_missing', () {
+        File.fromUri(app.uri.resolve('pubspec.yaml'))
+            .writeAsStringSync('name: consumer\nversion: 1.0.0\n');
+        cached('1.0.0');
+        cached('99.0.0');
+        expect(resolve(), isNull);
+      });
+    });
+
     test('should_resolve_only_the_same_executable_when_path_case_differs', () {
       final root = Directory.systemTemp.createTempSync('CLI paths ');
       addTearDown(() => root.deleteSync(recursive: true));

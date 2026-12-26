@@ -1,5 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:meta/meta.dart';
 import 'package:odbc_fast/src/native_assets/native_library_override.dart';
@@ -23,9 +24,19 @@ bool preferLocalOdbcEngineBuild([Map<String, String>? environment]) {
   return env['ODBC_FAST_PREFER_LOCAL_BUILD'] == 'true';
 }
 
-/// Finds package root by walking up until a directory contains pubspec.yaml.
-String? _findPackageRoot() {
-  var dir = Directory.current;
+// The hook keys its cache by the resolved dependency, not the application.
+// AOT deployments can lack a file-backed package configuration.
+String? _resolvedOdbcRoot() {
+  final library = Isolate.resolvePackageUriSync(
+    Uri.parse('package:odbc_fast/odbc_fast.dart'),
+  );
+  if (library == null || !library.isScheme('file')) return null;
+  return File.fromUri(library).parent.parent.path;
+}
+
+/// Finds the workspace for local builds, independently of the hook cache.
+String? _findPackageRoot(String cwd) {
+  var dir = Directory(cwd).absolute;
   while (true) {
     if (File('${dir.path}${Platform.pathSeparator}pubspec.yaml').existsSync()) {
       return dir.path;
@@ -154,7 +165,8 @@ String? chooseLocalOrCachedLibraryPath({
   return cachedPath ?? localPath;
 }
 
-/// Resolves the preferred on-disk library path before Native Assets / PATH.
+/// Resolves a local build or the cache for the installed odbc_fast version.
+/// An explicit [packageRoot] identifies the odbc_fast source tree.
 String? resolvePreferredOdbcEngineFilePath({
   required String cwd,
   String? packageRoot,
@@ -164,11 +176,11 @@ String? resolvePreferredOdbcEngineFilePath({
   final name = _libraryName();
   final localPath = findFirstExistingOdbcEnginePath(
     cwd: cwd,
-    packageRoot: packageRoot,
+    packageRoot: packageRoot ?? _findPackageRoot(cwd),
   );
   final cachedPath = odbcEngineCachedLibraryPath(
     libName: name,
-    packageRoot: packageRoot ?? (localPath == null ? null : cwd),
+    packageRoot: packageRoot ?? _resolvedOdbcRoot(),
     environment: environment,
   );
   return chooseLocalOrCachedLibraryPath(
@@ -231,10 +243,8 @@ DynamicLibrary loadOdbcLibrary() {
   );
   if (bundled != null) return DynamicLibrary.open(bundled);
   final name = _libraryName();
-  final packageRoot = _findPackageRoot();
   final preferred = resolvePreferredOdbcEngineFilePath(
     cwd: Directory.current.path,
-    packageRoot: packageRoot,
   );
   if (preferred != null) {
     return DynamicLibrary.open(preferred);
@@ -284,7 +294,7 @@ String odbcEngineLibraryFileName() => _libraryName();
 
 /// Walks upward from [Directory.current] until `pubspec.yaml` is found.
 @visibleForTesting
-String? findOdbcPackageRoot() => _findPackageRoot();
+String? findOdbcPackageRoot() => _findPackageRoot(Directory.current.path);
 
 /// Workspace then crate-local release paths under [root].
 @visibleForTesting

@@ -7,6 +7,15 @@ Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
 ## [Unreleased]
 
+## [5.1.2] - 2026-12-26
+
+### Fixed
+
+- On Windows and Linux, `dart run` now finds the native engine cached by
+  the build hook using the installed `odbc_fast` version. Applications with
+  a different version or no version can load the DLL or shared library
+  without setting `ODBC_FAST_NATIVE_LIBRARY`.
+
 ## [5.1.1] - 2026-12-26
 
 ### Performance
