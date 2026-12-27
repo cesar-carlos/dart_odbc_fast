@@ -7,7 +7,7 @@ Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
 ## [Unreleased]
 
-## [5.2.0] - Unreleased
+## [5.2.0] - 2026-12-27
 
 ### Added
 
