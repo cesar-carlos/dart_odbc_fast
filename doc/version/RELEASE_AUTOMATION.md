@@ -42,6 +42,7 @@ Notes:
   - tag format (`vX.Y.Z` with optional `-rc.N/-beta.N/-dev.N`)
   - consistency `tag == v<pubspec.yaml version>`
   - existence of `## [X.Y.Z]` section in `CHANGELOG.md`
+- Checks [documentation indexes](../TESTING.md#documentation-indexes) before building binaries.
 - Runs non-integration quality gate:
   - `cargo build --release`
   - `cargo fmt --all -- --check`

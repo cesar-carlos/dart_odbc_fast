@@ -1,6 +1,6 @@
 ---
 description: Reproducible before and after evidence for performance claims
-globs: ["benchmarks/**/*.dart", "native/**/benches/**/*.rs", "test/performance/**/*.dart", "doc/PERFORMANCE.md"]
+globs: ["benchmarks/**/*.dart", "native/**/benches/**/*.rs", "test/performance/**/*.dart", "doc/PERFORMANCE.md", "benchmarks/**/*.py"]
 alwaysApply: false
 ---
 

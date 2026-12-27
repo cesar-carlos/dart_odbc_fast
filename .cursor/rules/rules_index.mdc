@@ -12,15 +12,15 @@ require an explicit request.
 
 ## Global
 
-Apply `general_rules.mdc` and `error_handling.mdc` once per engineering task.
+Apply [`general_rules.mdc`](general_rules.mdc) and [`error_handling.mdc`](error_handling.mdc) once.
 Skip files already in context. For implementation paths use
 [the task index](../../doc/Features/README.md). Search long references by
 symbol or heading. History, benchmarks, inventories and plans are on demand.
 
 ## Select by change
 
-Combine matching rows, even when a path glob misses the behavior. Rules
-below are relative to `.cursor/rules/`. Read the relevant sections only.
+Use behavior to select rules even outside automatic globs. Read matching
+sections only, relative to `.cursor/rules/`.
 
 | Scope | Rule owner |
 | --- | --- |
@@ -29,12 +29,12 @@ below are relative to `.cursor/rules/`. Read the relevant sections only.
 | Public API, package config, native assets or release | `project_specifics.mdc` |
 | Rust | `rust_style.mdc`, `rust_testing.mdc` |
 | Cargo, dependencies or feature gates | `rust_cargo.mdc`, `rust_testing.mdc` |
-| Unsafe Rust, FFI, ABI, handles or foreign buffers | `rust_ffi.mdc`, `generated_artifacts.mdc` |
-| Bindings, cbindgen, headers, exports or build outputs | `generated_artifacts.mdc` |
+| Rust unsafe, FFI, ABI, handles or foreign buffers | `rust_ffi.mdc` |
+| ABI, bindings, headers, exports or build outputs | `generated_artifacts.mdc` |
 | SQL, execution, drivers, dialects, transactions, wire or live tests | `sql_odbc_safety.mdc` |
 | Completion, timeout, XA, replay, workers or resource recovery | `execution_lifecycle.mdc` |
 | Tests, reviews, fixes or improvements in any layer | `testing.mdc` plus rules for the behavior under test |
 | Benchmarks, speed or memory claims | `performance.mdc` |
-| Maintaining these rules | [README.md](README.md) |
+| Index, rules or skill maintenance | [README.md](README.md) |
 
 Every confirmed bug requires a regression test in the fix.

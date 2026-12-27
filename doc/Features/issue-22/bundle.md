@@ -85,14 +85,6 @@ com a DLL compilada para distribuição, antes da publicação no GitHub.
 | `should_honor_explicit_library_when_bundle_is_available` | Um caminho explícito válido funciona. Um caminho explícito inexistente falha sem fallback silencioso. |
 | `should_report_missing_engine_when_bundle_is_incomplete` | Em ambiente isolado, retirar apenas a biblioteca da cópia de teste produz erro de carregamento identificável. |
 
-Cobrir a decisão de caminho nos [testes do loader](../../../test/infrastructure/native/bindings/library_loader_test.dart)
-e a inclusão no pacote pelo teste de integração. Após criá-lo, executar na raiz.
-
-```sh
-dart test test/hook test/infrastructure/native/bindings/library_loader_test.dart
-ODBC_TEST_CLI_BUNDLE=1 dart test test/integration/cli_bundle_test.dart --reporter expanded
-```
-
-Executar os controles positivo e negativo em Linux e Windows na CI.
-Registrar versões do SDK, sistema, artefato e código de saída antes e
-depois. Remover apenas os arquivos temporários criados pelo teste.
+Para repetir, siga o [guia de testes](../../TESTING.md#issue-22-regressions).
+A resolução do cache pelo `dart run` tem uma
+[rota própria](../maintenance.md) desde a versão 5.1.2.

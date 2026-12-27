@@ -13,7 +13,17 @@ Dart tests live under `test/` and mirror the production path. Native tests follo
 
 ---
 
+## Documentation indexes
+
+Run `python scripts/check_indexes.py` from the checkout before editing a route
+or publishing a tag. The [rule maintenance guide](../.cursor/rules/README.md)
+describes the checks and fixtures. CI runs them before compiling Rust.
+
 ## Issue 22 regressions
+
+The CLI suite also checks `dart run` in a separate app using the dependency
+cache. SQL Server coverage includes the subsequent `nativeTypes` opt-in.
+The [CI matrix](../.github/workflows/ci.yml) owns the expected case counts.
 
 Build the engine from the checkout with
 `cargo build --release --locked --manifest-path native/Cargo.toml`.
@@ -27,7 +37,7 @@ dart test test/integration/cli_bundle_test.dart -r expanded
 dart test test/infrastructure/native/protocol/param_value_test.dart
 ```
 
-For the eleven Dart cases and the native batch test on SQL Server set `ENABLE_E2E_TESTS=1`,
+For the SQL Server Dart suites and the native batch test set `ENABLE_E2E_TESTS=1`,
 `ODBC_REQUIRED_TEST_DB=sqlServer`, a private `ODBC_TEST_DSN` identifying
 the disposable test database and `ODBC_FAST_NATIVE_LIBRARY` pointing to the
 fresh release file. Run on Linux once per driver (17 and 18) and repeat
@@ -36,7 +46,7 @@ on both the Cargo build and the Cargo test command before `--test`.
 A skipped case is a validation gap.
 
 ```sh
-dart test -j 1 -r expanded test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart
+dart test -j 1 -r expanded test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart test/e2e/mssql_native_types_test.dart
 cargo test --manifest-path native/Cargo.toml --locked -p odbc_engine --features test-helpers --test e2e_statement_reuse_test should_preserve_large_sql_server_text_when_executing_parameter_batches -- --exact
 ```
 
@@ -118,20 +128,11 @@ pwsh scripts/docker_e2e.ps1
 
 ## CI scope
 
-The standard CI (`.github/workflows/ci.yml`) does **not** require a live database.
-
-| Step                   | Command                                                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| Rust format            | `cargo fmt --all -- --check`                                                                           |
-| Rust lint              | `cargo clippy --workspace --all-targets -- -D warnings`                                                |
-| Rust build             | `cargo build --release`                                                                                |
-| Rust tests             | `cargo test --workspace -- --test-threads=1`                                                           |
-| Dart analyze           | `dart analyze`                                                                                         |
-| Dart tests (unit only) | `dart test test/application test/domain test/infrastructure test/helpers/database_detection_test.dart` |
-| Docs/example smoke     | `dart test test/documentation test/example`                                                            |
-
-Variables set in CI: `ENABLE_E2E_TESTS=0`, `RUN_SKIPPED_TESTS=0`,
-`ODBC_TEST_DSN=""`, `ODBC_EXAMPLE_DISABLE_DSN=1`.
+The [CI workflow](../.github/workflows/ci.yml) owns commands and flags. Its
+`test` job runs documentation checks, Rust feature builds, Dart tests and
+CLI regressions without a DSN. The `sql-server-inputs` jobs provision a
+disposable SQL Server and a SQLite control. The `windows-native` job
+verifies the Windows build and consumer tests. Loom models run separately.
 
 The `coverage` job runs on push to `main` only (after the `test` job,
 ~20 minutes into the full CI run). It uploads Dart (`lib/`) and Rust
@@ -150,16 +151,16 @@ is not folded into the Codecov badge or the 80% gate. The combined
 badge therefore understates native engine coverage — treat it as a
 Dart-layer regression guard, not whole-repo coverage.
 
-Other workflows:
+Additional workflows:
 
-| Workflow                   | Trigger                                | Scope                                           |
-| -------------------------- | -------------------------------------- | ----------------------------------------------- |
-| `release.yml`              | `push v*` / `workflow_dispatch`        | Same quality gate + cross-platform binary build |
-| `e2e_docker_stack.yml`     | `push main` / PR / `workflow_dispatch` | Docker-based PG, MySQL, MariaDB, MSSQL          |
-| `e2e_multidb.yml`          | `workflow_dispatch`                    | Multi-DB Rust E2E including BCP                 |
-| `windows_xa_dtc_build.yml` | `workflow_dispatch`                    | `xa-dtc` compile + lib tests (no live MSDTC)    |
-
----
+- [Release](../.github/workflows/release.yml) validates the tag and indexes
+  before building both binaries. [Publication](../.github/workflows/publish.yml)
+  waits for the release assets.
+- [Docker stack](../.github/workflows/e2e_docker_stack.yml) and
+  [multi-DB](../.github/workflows/e2e_multidb.yml) use path filters or
+  manual dispatch. Check the workflow for the paths that trigger a run.
+- [Windows XA](../.github/workflows/windows_xa_dtc_build.yml) is a manual
+  compile and test check without a live MSDTC coordinator.
 
 ## Reproducing coverage locally
 

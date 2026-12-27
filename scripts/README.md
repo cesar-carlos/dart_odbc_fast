@@ -13,6 +13,12 @@ dos scripts nao amplia o suporte do pacote, declarado em `pubspec.yaml`.
 
 ## Scripts Disponíveis
 
+### Índices e regras
+
+Para verificar links, rotas e regras, siga o
+[guia de manutenção](../.cursor/rules/README.md). A validação usa apenas
+a biblioteca padrão do Python e pode rodar antes do build.
+
 ### Inventário de revisão Rust
 
 ```bash

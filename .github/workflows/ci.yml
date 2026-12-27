@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Validate documentation and agent indexes
+        run: python3 scripts/check_indexes.py
+
+      - name: Test index checks
+        run: python3 scripts/test_check_indexes.py
+
       - name: Setup Dart
         uses: dart-lang/setup-dart@v1
         with:

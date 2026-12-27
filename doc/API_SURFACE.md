@@ -20,7 +20,7 @@ Para interpretar IDs, códigos de conclusão e `out_written`, consulte as
 |---|---|
 | `odbc_init() -> c_int` | Inicializa runtime async + ambiente ODBC singleton. Idempotente. |
 | `odbc_set_log_level(level) -> c_int` | Define nível global do `log` (0=off … 5=trace). |
-| `odbc_get_version(buf, buf_len) -> c_int` | Retorna `{api_version, abi_version, protocol_version, crate}` em JSON. |
+| `odbc_get_version(buffer, buffer_len, out_written) -> c_int` | Retorna `api` e `abi` em [JSON](../native/doc/ffi_api.md#odbc_get_versionbuffer-buffer_len-out_written---int). |
 | `odbc_validate_connection_string(conn_str, ...) -> c_int` | Valida sintaxe da connection string sem conectar. |
 
 ### 1.2 Conexões diretas (4)
@@ -43,7 +43,7 @@ mantém a representação da versão 5.0.8.
 | Função | Propósito |
 |---|---|
 | `odbc_pool_create(conn_str, max_size) -> pool_id` | Cria pool com `PoolAutocommitCustomizer`. |
-| `odbc_pool_create_with_options(conn_str, max_size, idle_timeout_ms, max_lifetime_ms, connection_timeout_ms) -> pool_id` | Cria pool com opções de ciclo de vida (v3.4+). |
+| `odbc_pool_create_with_options(conn_str, max_size, options_json) -> pool_id` | [Opções de ciclo de vida](../native/doc/ffi_api.md#odbc_pool_create_with_optionsconn_str-max_size-options_json---unsigned-int) em JSON. |
 | `odbc_pool_get_connection(pool_id) -> conn_id` | Checkout sem segurar mutex global; o `conn_id` pode ser usado diretamente em `odbc_transaction_begin*`. |
 | `odbc_pool_release_connection(conn_id) -> c_int` | Invalida transações locais restantes; falha de rollback/reset descarta a conexão e retorna erro, com o handle consumido. |
 | `odbc_pool_health_check(pool_id) -> c_int` | 1=saudável, 0=falha; executa validação explícita mesmo com teste no checkout desativado. |
@@ -170,8 +170,8 @@ Adicionados em v3.0.0. Despacham via `PluginRegistry` — sem I/O, geradores pur
 | Função | Propósito |
 |---|---|
 | `odbc_execute_async(conn_id, sql) -> request_id` | Submete para Tokio runtime. |
-| `odbc_execute_async_params(conn_id, sql, params) -> request_id` | Async com parâmetros DRT1 (v3.2+). |
-| `odbc_execute_async_params_options(conn_id, sql, params, encoding) -> request_id` | Async parametrizado com `ResultEncoding` (v3.9+). |
+| `odbc_execute_async_params(conn_id, sql, params_buffer, params_len) -> request_id` | Async com parâmetros DRT1 (v3.2+). |
+| `odbc_execute_async_params_options(conn_id, sql, params_buffer, params_len, result_encoding) -> request_id` | Async parametrizado com `ResultEncoding` (v3.9+). |
 | `odbc_execute_async_params_fetch(conn_id, sql, params, params_len, result_encoding, fetch_size) -> request_id` | Submete a consulta com formato e tamanho de leitura. |
 | `odbc_async_subscribe(request_id, port, post) -> c_int` | Opcional. Registra uma porta exclusiva do pedido e a função Dart_PostCObject da VM. Retorna 1 se registrado. Ao receber null, ou se o registro retornar 0, confirme o estado via poll. |
 | `odbc_async_poll(request_id, &out_status) -> c_int` | Consulta o estado da requisição. Em caso de falha, preserva SQLSTATE e código nativo no diagnóstico da conexão. |

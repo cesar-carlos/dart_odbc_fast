@@ -7,103 +7,14 @@ String _readRepoFile(String relativePath) {
   return File(path).readAsStringSync();
 }
 
-Iterable<String> _localMarkdownLinkTargets(String content) sync* {
-  final links = RegExp(r'\]\(([^)#]+)(?:#[^)]*)?\)');
-  for (final match in links.allMatches(content)) {
-    final target = match.group(1)!.trim();
-    if (target.startsWith('http:') ||
-        target.startsWith('https:') ||
-        target.startsWith('mailto:') ||
-        target.startsWith('<')) {
-      continue;
-    }
-    yield target;
-  }
-}
-
-Iterable<File> _repositoryMarkdownFiles(Directory root) sync* {
-  for (final entity in root.listSync(followLinks: false)) {
-    final name = entity.uri.pathSegments.where((part) => part.isNotEmpty).last;
-    if (entity is Directory) {
-      // Tooling caches and build outputs are not project documentation.
-      if (name.startsWith('.') || name == 'build' || name == 'target') continue;
-      yield* _repositoryMarkdownFiles(entity);
-    } else if (entity is File && name.endsWith('.md')) {
-      yield entity;
-    }
-  }
-}
-
 void main() {
   group('documentation contract', () {
-    test('should_ignore_generated_docs_when_scanning_repository', () {
-      final root = Directory.systemTemp.createTempSync('odbc-docs-');
-      addTearDown(() => root.deleteSync(recursive: true));
-      for (final relative in [
-        'README.md',
-        'doc/guide.md',
-        'native/doc/guide.md',
-        '.dart_tool/skills/example.md',
-        '.tmp/example.md',
-        'native/target/generated.md',
-        'build/generated.md',
-      ]) {
-        final file = File.fromUri(root.uri.resolve(relative));
-        file.parent.createSync(recursive: true);
-        file.writeAsStringSync('[missing](missing.md)');
-      }
-
-      expect(
-        _repositoryMarkdownFiles(root).map((file) => file.uri),
-        unorderedEquals([
-          root.uri.resolve('README.md'),
-          root.uri.resolve('doc/guide.md'),
-          root.uri.resolve('native/doc/guide.md'),
-        ]),
+    test('should_validate_indexes_with_the_same_checker_as_ci', () {
+      final result = Process.runSync(
+        Platform.isWindows ? 'python' : 'python3',
+        ['scripts/check_indexes.py'],
       );
-    });
-
-    test('should_make_each_feature_guide_reachable_from_the_agent_index', () {
-      const index = 'doc/Features/README.md';
-      final entry = _localMarkdownLinkTargets(_readRepoFile('AGENTS.md'));
-      expect(entry, contains(index));
-      final targets = _localMarkdownLinkTargets(_readRepoFile(index)).toSet();
-      final guides = Directory('doc/Features')
-          .listSync()
-          .whereType<File>()
-          .map((file) => file.uri.pathSegments.last)
-          .where((name) => name.endsWith('.md') && name != 'README.md');
-      expect(guides, isNotEmpty);
-      for (final guide in guides) {
-        expect(targets, contains(guide),
-            reason: '$guide is missing from $index');
-      }
-    });
-
-    test('should_index_scoped_rules_and_keep_only_shared_rules_global', () {
-      const index = 'rules_index.mdc';
-      final rules = Directory('.cursor/rules')
-          .listSync()
-          .whereType<File>()
-          .where((file) => file.path.endsWith('.mdc'));
-      final selection = _readRepoFile('.cursor/rules/$index');
-      final global = <String>[];
-      for (final rule in rules) {
-        final name = rule.uri.pathSegments.last;
-        if (name != index) {
-          expect(selection, contains('`$name`'), reason: 'Unindexed $name');
-        }
-        final scope = RegExp(
-          r'^alwaysApply: (true|false)\r?$',
-          multiLine: true,
-        ).firstMatch(rule.readAsStringSync());
-        expect(scope, isNotNull, reason: 'Missing scope for $name');
-        if (scope?[1] == 'true') global.add(name);
-      }
-      expect(
-        global,
-        unorderedEquals([index, 'general_rules.mdc', 'error_handling.mdc']),
-      );
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
     });
 
     test('should_keep_capability_docs_aligned_with_current_surface', () {
@@ -126,7 +37,9 @@ void main() {
 
       expect(pending, contains('## 1. Recursos implementados'));
       expect(
-          pending, contains('## 2. Validação operacional e testes opcionais'));
+        pending,
+        contains('## 2. Validação operacional e testes opcionais'),
+      );
       expect(pending, contains('## 3. Itens adiados por decisão de produto'));
       expect(pending, contains('Certificação com drivers reais'));
     });
@@ -208,32 +121,10 @@ void main() {
       }
     });
 
-    test('should_keep_local_markdown_links_resolvable', () {
-      final markdownFiles = _repositoryMarkdownFiles(Directory.current);
-
-      for (final markdownFile in markdownFiles) {
-        final sourceDirectory = markdownFile.parent.path;
-        for (final target in _localMarkdownLinkTargets(
-          markdownFile.readAsStringSync(),
-        )) {
-          final targetPath = target.split('/').join(Platform.pathSeparator);
-          final resolved = File(
-            '$sourceDirectory${Platform.pathSeparator}$targetPath',
-          );
-          expect(
-            resolved.existsSync() || Directory(resolved.path).existsSync(),
-            isTrue,
-            reason: '${markdownFile.path} links to missing target "$target"',
-          );
-        }
-      }
-    });
-
-    test('should_keep_dsn_free_docs_and_example_tests_in_ci', () {
+    test('should_disable_example_dsn_in_ci', () {
       final ci = _readRepoFile('.github/workflows/ci.yml');
 
       expect(ci, contains('ODBC_EXAMPLE_DISABLE_DSN: "1"'));
-      expect(ci, contains('dart test test/documentation test/example'));
     });
 
     test('should_keep_readme_on_current_package_line', () {

@@ -23,16 +23,6 @@ benchmark methodology use `performance.mdc`.
   for cross-module, feature, ABI, or FFI changes.
 - Follow `rust_cargo.mdc` for dependency and feature-gate policy.
 
-## Test Selection
-
-- Add unit tests for pure protocol, parsing, validation, encoding, and dialect
-  logic.
-- Add integration tests for native resource lifecycles, connection behavior,
-  wire formats, and feature-gated behavior.
-- Add ABI or FFI regression tests when exported symbols, layouts, cbindgen
-  headers, handle lifecycles, or Dart-facing native contracts change.
-- Gate live-driver and environment-dependent tests behind clear prerequisites.
-
 ## Test Matrix
 
 - Unit: pure Rust rules, protocol encoding/decoding, validation, dialect

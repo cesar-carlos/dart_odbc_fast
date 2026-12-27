@@ -1,4 +1,4 @@
-# Plano de correção da issue #22
+# Issue #22 encerrada na 5.0.8
 
 **24/12/2026 — revisão da 5.0.8.** A comparação inicial da
 [issue #22](https://github.com/cesar-carlos/dart_odbc_fast/issues/22)
@@ -6,7 +6,7 @@ usou a 5.0.6 (`7fc5c88`) e a árvore corrigida sobre a mesma base.
 Na [CI da 5.0.7](https://github.com/cesar-carlos/dart_odbc_fast/actions/runs/51616212264),
 os testes com os drivers 17 e 18 passaram. A descoberta automática da
 DLL falhou no Windows. A [correção da 5.0.8](issue-22/bundle.md#regressão-no-windows-na-508)
-passou localmente e aguarda confirmação no GitHub Actions.
+passou na [CI da 5.0.8](https://github.com/cesar-carlos/dart_odbc_fast/actions/runs/51619937475), incluindo Windows, Linux, drivers 17 e 18 e cobertura.
 
 | Frente | 5.0.6 | Código corrigido |
 | --- | --- | --- |
@@ -95,46 +95,12 @@ Na raiz, `dart tool/check_ffi_exports.dart` conferiu 113 símbolos.
 `dart analyze` passou nos arquivos Dart da correção. Na árvore completa
 há dois avisos informativos de vírgula em `docs_contract_test.dart` e um
 de `dart:mirrors` em `worker_metrics_fixture.dart`. A CI foi verificada
-com `actionlint 1.7.12`. Para repetir sem banco, definir
-`ODBC_EXAMPLE_DISABLE_DSN=1` e `ODBC_TEST_CLI_BUNDLE=1`.
-
-```sh
-dart test test/application test/domain test/infrastructure test/hook test/helpers/database_detection_test.dart
-dart test -r expanded test/integration/cli_bundle_test.dart
-dart test -r expanded test/documentation test/example
-```
-
+com `actionlint 1.7.12`.
 
 ## Ambiente SQL para A e B
 
-1. Usar uma instância descartável de SQL Server 2022 e uma base de teste
-   dedicada. Reproduzir primeiro com cliente Ubuntu 22.04 x64, unixODBC 2.3.9,
-   Driver 17.12.1.1, Dart 3.11.5 e, quando disponível, CU27 com a collation
-   `SQL_Latin1_General_CP1_CI_AS`. Registrar desvios. Repetir com Driver 18.
-2. Executar **Dart e Rust no Linux**. No Windows, conferir `wsl --status`,
-   `wsl -l -v` e `docker version`. Se necessário, habilitar o mecanismo WSL 2
-   do Docker Desktop e a integração com a distribuição de teste. Sem acesso
-   local, usar um executor Linux. O SQL Server sozinho no Docker não testa
-   o cliente Linux.
-3. Para cada revisão, usar `cargo build --locked --release --manifest-path native/Cargo.toml`
-   e apontar `ODBC_FAST_NATIVE_LIBRARY` para o artefato dessa revisão.
-   **Remover essa variável no teste C.** Registrar versão do SDK, driver,
-   locale, SO e checksum do binário. Comparar também o artefato publicado
-   5.0.6 se o defeito não aparecer na compilação local.
-4. Usar [os helpers existentes](../../test/helpers/load_env.dart),
-   `ENABLE_E2E_TESTS=1` e `ODBC_TEST_DSN` protegido. Validar o destino e
-   priorizar `SELECT` conforme as [regras de banco](../../.cursor/rules/sql_odbc_safety.mdc#live-database-tests).
-   Na execução obrigatória, ausência de driver, DSN ou testes executados
-   bloqueia a validação. Fora desse ambiente, informar o motivo do salto.
-
-## Integração e encerramento
-
-- [x] Configurar a [CI](../../.github/workflows/ci.yml) para hooks e CLI
-  nos dois sistemas. A matriz SQL usa uma instância descartável por driver,
-  valida os 11 casos Dart e o lote nativo com e sem cache e inclui um
-  controle SQLite por perfil.
-- [x] Atualizar os [comandos](../TESTING.md), o [contrato](../notes/TYPE_MAPPING.md),
-  o [build](../BUILD.md) e o [changelog](../../CHANGELOG.md).
-- [ ] Confirmar na CI da 5.0.8 o carregamento automático da DLL no
-  Windows e repetir a validação do pacote no Linux e dos drivers 17 e 18.
-- [ ] Remover a [pendência](PENDING_IMPLEMENTATIONS.md) somente após o aceite.
+O aceite usou SQL Server descartável com clientes Linux e drivers 17 e 18.
+A [matriz de evidências](#comprovação-por-frente) registra versões e perfis.
+Os [testes e comandos atuais](../TESTING.md#issue-22-regressions)
+incluem as regressões posteriores. Os números acima registram apenas o
+ambiente do aceite original.

@@ -1,6 +1,6 @@
 ---
 description: Evidence for reviews, improvements, performance, and bug regression
-globs: ["test/**/*.dart", "native/**/*.rs"]
+globs: ["test/**/*.dart", "native/**/tests/**/*.rs", "native/**/tests.rs", "scripts/test_*.py"]
 alwaysApply: false
 ---
 
