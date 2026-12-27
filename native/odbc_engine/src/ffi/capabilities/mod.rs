@@ -3,6 +3,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 mod helpers;
+mod postgres_description;
+pub use postgres_description::{odbc_describe_query_v1, odbc_supports_describe_query_v1};
 
 use super::global::*;
 use super::prelude::*;

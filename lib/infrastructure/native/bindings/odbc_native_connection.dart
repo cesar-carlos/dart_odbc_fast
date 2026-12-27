@@ -288,3 +288,35 @@ mixin _OdbcNativeConnection on _OdbcNativeState {
     return null;
   }
 }
+
+/// Optional ABI without adding members to OdbcNative.
+extension PreparedDescriptionFfi on OdbcNative {
+  /// Single attempt. No automatic buffer resize or execute fallback.
+  String? describeQueryJson(int id, String sql) {
+    const capacity = maxBufferSize;
+    if (sql.length > maxBufferSize) return null;
+    final bytes = utf8.encode(sql);
+    if (bytes.isEmpty || bytes.length > maxBufferSize || bytes.contains(0)) {
+      return null;
+    }
+    return using((arena) {
+      final input = arena<ffi.Uint8>(bytes.length);
+      input.asTypedList(bytes.length).setAll(0, bytes);
+      final buffer = arena<ffi.Uint8>(capacity);
+      final written = arena<ffi.Uint32>();
+      final status =
+          bindings.QueryDescriptionBindings(_bindings).odbc_describe_query_v1(
+        id,
+        input,
+        bytes.length,
+        buffer,
+        capacity,
+        written,
+      );
+      if (status != 0 || written.value == 0 || written.value > capacity) {
+        return null;
+      }
+      return utf8.decode(buffer.asTypedList(written.value));
+    });
+  }
+}

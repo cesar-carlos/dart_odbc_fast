@@ -8,7 +8,7 @@ Veja [geração e validação dos bindings](BUILD.md#ffi-bindings).
 
 ## 1. FFI — Superfície C ABI
 
-**115 símbolos exportados** em `odbc_exports.def`, incluindo 109 funções
+**117 símbolos exportados** em `odbc_exports.def`, incluindo 111 funções
 `odbc_*` e 6 funções [`otel_*`](../native/odbc_engine/src/observability/telemetry/mod.rs).
 
 Para interpretar IDs, códigos de conclusão e `out_written`, consulte as
@@ -129,13 +129,15 @@ transações locais). `IOdbcService.xaRecover` / `xaResumePrepared` expõem reco
 | `odbc_metadata_cache_clear() -> c_int` | Invalida cache de schemas. |
 | `odbc_clear_statement_cache() -> c_int` | Limpa cache de prepared statements. |
 
-### 1.10 Detecção de driver (3)
+### 1.10 Detecção de driver e descrição (5)
 
 | Função | Propósito |
 |---|---|
 | `odbc_detect_driver(conn_str, buf, ...) -> c_int` | Heurístico via connection string. |
 | `odbc_get_driver_capabilities(conn_str, buf, ...) -> c_int` | JSON com `{engine, driver_name, prepared, batch, ...}`. |
 | `odbc_get_connection_dbms_info(conn_id, buf, ...) -> c_int` | Detecção real via `SQLGetInfo` em conexão aberta. |
+| `odbc_supports_describe_query_v1(conn_id) -> c_int` | Verifica o driver da conexão sem SQL. |
+| `odbc_describe_query_v1(conn_id, sql, sql_len, buffer, buffer_len, out_written) -> c_int` | [Metadados antes da execução](../native/doc/ffi_api.md#prepared-metadata). |
 
 ### 1.11 Geração de SQL por dialeto (3)
 
@@ -480,6 +482,7 @@ O package Dart `odbc_fast` consome a ABI C via `dart:ffi`. Os helpers de mais al
 
 | Capacidade Rust FFI | Helper Dart típico |
 |---|---|
+| `odbc_supports_describe_query_v1` / `odbc_describe_query_v1` | [Extensão de OdbcService](Features/queries.md#prepared-metadata) |
 | `odbc_connect*` / `odbc_disconnect` | `NativeOdbcConnection` / `IOdbcService.connect` |
 | `odbc_pool_*` | `IPoolService` / `OdbcPoolFactory` (native barrel) |
 | `odbc_transaction_*` / `odbc_savepoint_*` | `ITransactionService` / `TransactionHandle` |

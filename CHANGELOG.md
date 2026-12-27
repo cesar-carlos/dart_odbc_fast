@@ -7,6 +7,18 @@ Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
 ## [Unreleased]
 
+## [5.2.0] - Unreleased
+
+### Added
+
+- Optional `OdbcService.supportsDescribeQuery` and `describeQuery` for
+  direct PostgreSQL connections using Unicode psqlODBC. Describe a single
+  SELECT without executing it. Ordered `PreparedColumnMetadata` includes
+  one-based ordinals, signed ODBC type codes and available driver attributes.
+- Optional native exports `odbc_supports_describe_query_v1` and
+  `odbc_describe_query_v1`. Older engines report no support. Existing
+  service and repository interfaces and query execution remain unchanged.
+
 ## [5.1.2] - 2026-12-26
 
 ### Fixed

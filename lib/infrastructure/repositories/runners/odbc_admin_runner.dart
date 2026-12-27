@@ -2,18 +2,25 @@ import 'dart:convert';
 
 import 'package:odbc_fast/domain/entities/async_worker_pool_stats.dart'
     show AsyncWorkerPoolStats;
+import 'package:odbc_fast/domain/entities/column_metadata.dart';
 import 'package:odbc_fast/domain/entities/odbc_metrics.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart';
+import 'package:odbc_fast/domain/repositories/odbc_repository.dart';
+import 'package:odbc_fast/infrastructure/native/async_native_odbc_connection.dart';
+import 'package:odbc_fast/infrastructure/native/bindings/ffi_buffer_helper.dart'
+    show maxBufferSize;
 import 'package:odbc_fast/infrastructure/native/driver_capabilities.dart';
 import 'package:odbc_fast/infrastructure/native/driver_capabilities_mapper.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
 import 'package:odbc_fast/infrastructure/native/errors/odbc_error_translator.dart';
+import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/native/odbc_backend.dart';
 import 'package:odbc_fast/infrastructure/repositories/repository_state.dart';
 import 'package:odbc_fast/infrastructure/repositories/runners/odbc_ffi_dispatch.dart';
 import 'package:result_dart/result_dart.dart';
 
 /// Metrics, audit, capabilities, and metadata-cache operations.
-class OdbcAdminRunner {
+class OdbcAdminRunner implements QueryDescriptionRepository {
   OdbcAdminRunner({
     required this.ffi,
     required this.state,
@@ -168,6 +175,115 @@ class OdbcAdminRunner {
           stackTrace: st,
         ),
       );
+    }
+  }
+
+  @override
+  Future<bool> supportsDescribeQuery(String connectionId) async {
+    final id = state.connectionIds[connectionId];
+    if (id == null || state.transactionBlock(connectionId) != null) {
+      return false;
+    }
+    final supported = ffi.isAsync
+        ? await ffi.async.supportsDescribeQuery(id)
+        : ffi.sync.supportsDescribeQuery(id);
+    return supported &&
+        state.connectionIds[connectionId] == id &&
+        state.transactionBlock(connectionId) == null;
+  }
+
+  @override
+  Future<Result<List<PreparedColumnMetadata>>> describeQuery(
+    String connectionId,
+    String sql,
+  ) =>
+      NativeCallContext.run(
+        'describeQuery',
+        () => _describe(connectionId, sql),
+      );
+
+  Future<Result<List<PreparedColumnMetadata>>> _describe(
+    String connectionId,
+    String sql,
+  ) async {
+    final blocked = state.transactionBlock(connectionId);
+    if (blocked != null) return Failure(blocked);
+    final id = state.connectionIds[connectionId];
+    if (id == null ||
+        sql.isEmpty ||
+        sql.length > maxBufferSize ||
+        (sql.length > maxBufferSize ~/ 3 &&
+            utf8.encode(sql).length > maxBufferSize) ||
+        sql.contains('\x00')) {
+      return const Failure(
+        ValidationError(message: 'Invalid description request'),
+      );
+    }
+    final payload = ffi.isAsync
+        ? await ffi.async.describeQueryJson(id, sql)
+        : ffi.sync.describeQueryJson(id, sql);
+    if (payload == null) {
+      return ffi.convertNativeErrorToFailure<List<PreparedColumnMetadata>>(
+        errorFactory: ({required message, sqlState, nativeCode}) => QueryError(
+          message: message,
+          sqlState: sqlState,
+          nativeCode: nativeCode,
+        ),
+        nativeConnectionId: id,
+        fallbackMessage: 'Prepared description unavailable',
+      );
+    }
+    return decodeDescription(payload);
+  }
+
+  static Result<List<PreparedColumnMetadata>> decodeDescription(
+    String payload,
+  ) {
+    const failure = Failure<List<PreparedColumnMetadata>, QueryError>(
+      QueryError(message: 'Invalid prepared metadata'),
+    );
+    try {
+      final Object? value = jsonDecode(payload);
+      if (value is! List<Object?> || value.isEmpty || value.length > 0x7fff) {
+        return failure;
+      }
+      final columns = <PreparedColumnMetadata>[];
+      for (final item in value) {
+        if (item
+            case {
+              'name': final String name,
+              'sqlType': final int? code,
+              'size': final int? size,
+              'precision': final int? precision,
+              'scale': final int? scale,
+              'nullable': final bool? nullable,
+            }
+            when name.trim().isNotEmpty &&
+                name.length < 0x7fff &&
+                !name.contains('\x00') &&
+                (code == null ||
+                    code != 0 && code >= -32768 && code <= 32767) &&
+                (size == null || size > 0) &&
+                (precision == null || precision > 0) &&
+                (scale == null || scale >= -32768 && scale <= 32767)) {
+          columns.add(
+            PreparedColumnMetadata(
+              name: name,
+              ordinal: columns.length + 1,
+              sqlType: code,
+              size: size,
+              precision: precision,
+              scale: scale,
+              nullable: nullable,
+            ),
+          );
+        } else {
+          return failure;
+        }
+      }
+      return Success(List<PreparedColumnMetadata>.unmodifiable(columns));
+    } on FormatException {
+      return failure;
     }
   }
 

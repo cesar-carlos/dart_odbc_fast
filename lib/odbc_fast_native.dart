@@ -11,7 +11,8 @@ export 'infrastructure/native/async_native_odbc_connection.dart'
     hide AsyncNativeTypes;
 export 'infrastructure/native/bindings/library_loader.dart'
     show preferLocalOdbcEngineBuild, resolvePreferredOdbcEngineFilePath;
-export 'infrastructure/native/bindings/odbc_native.dart';
+export 'infrastructure/native/bindings/odbc_native.dart'
+    hide PreparedDescriptionFfi;
 export 'infrastructure/native/bindings/opentelemetry_ffi.dart';
 export 'infrastructure/native/driver_capabilities_mapper.dart';
 export 'infrastructure/native/driver_capabilities_v3.dart';

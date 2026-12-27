@@ -27,6 +27,8 @@ import 'package:odbc_fast/domain/entities/transaction_access_mode.dart';
 import 'package:odbc_fast/domain/entities/typed_columnar_result.dart';
 import 'package:odbc_fast/domain/entities/xa_transaction_handle.dart';
 import 'package:odbc_fast/domain/entities/xid.dart';
+import 'package:odbc_fast/domain/errors/odbc_error.dart'
+    show UnsupportedFeatureError;
 import 'package:odbc_fast/domain/errors/odbc_error_boundary.dart';
 import 'package:odbc_fast/domain/repositories/odbc_repository.dart';
 import 'package:odbc_fast/infrastructure/native/bindings/odbc_native.dart'
@@ -909,4 +911,46 @@ class OdbcService implements IOdbcService {
     unawaited(closeEvents());
     _repository.dispose();
   }
+}
+
+/// Optional prepared metadata. Does not change IOdbcService implementers.
+extension QueryDescription on OdbcService {
+  /// Checks the current connection without preparing or executing user SQL.
+  /// Unknown, closed or unsupported connections return false.
+  Future<bool> supportsDescribeQuery(String connectionId) async {
+    final result = await OdbcErrorBoundary.run<bool>(
+      'supportsDescribeQuery',
+      () async {
+        final target = queryDescriptionFor(_repository);
+        return Success(
+          target != null && await target.supportsDescribeQuery(connectionId),
+        );
+      },
+    );
+    return result.getOrNull() ?? false;
+  }
+
+  /// Describes one unbound SELECT. Never executes or retries the statement.
+  Future<Result<List<PreparedColumnMetadata>>> describeQuery(
+    String connectionId,
+    String sql,
+  ) =>
+      OdbcErrorBoundary.run('describeQuery', () async {
+        final target = queryDescriptionFor(_repository);
+        if (target == null) {
+          return const Failure(
+            UnsupportedFeatureError(
+              message: 'Prepared description unavailable',
+            ),
+          );
+        }
+        if (!await target.supportsDescribeQuery(connectionId)) {
+          return const Failure(
+            UnsupportedFeatureError(
+              message: 'Prepared description unavailable for this connection',
+            ),
+          );
+        }
+        return target.describeQuery(connectionId, sql);
+      });
 }

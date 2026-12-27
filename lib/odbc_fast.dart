@@ -112,7 +112,8 @@ export 'domain/repositories/i_pool_repository.dart';
 export 'domain/repositories/i_query_repository.dart';
 export 'domain/repositories/i_transaction_repository.dart';
 export 'domain/repositories/itelemetry_repository.dart';
-export 'domain/repositories/odbc_repository.dart';
+export 'domain/repositories/odbc_repository.dart'
+    hide attachQueryDescription, queryDescriptionFor;
 export 'domain/services/itelemetry_service.dart';
 export 'domain/services/simple_telemetry_service.dart';
 export 'domain/telemetry/entities.dart';

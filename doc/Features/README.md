@@ -12,7 +12,7 @@ python scripts/check_indexes.py --example savepoint
 | Change | Entry points |
 | --- | --- |
 | [API and services](api.md) | Exports, DI, profiles, Result, events, telemetry |
-| [Queries and parameters](queries.md) | Named SQL, NULL binding, prepared, DRT1, OUT, REF CURSOR |
+| [Queries and parameters](queries.md) | Named SQL, NULL binding, prepared, describeQuery, DRT1, OUT, REF CURSOR |
 | [Result decoding and streaming](results.md) | Rows, columnar, compression, MULT, batches, frame ownership |
 | [Connections and workers](runtime.md) | DSN, nativeTypes, pool, isolate, backpressure, timeout, diagnostics, replay |
 | [Transactions](transactions.md) | Begin, savepoint, commit, rollback, XA, MSDTC, recovery |

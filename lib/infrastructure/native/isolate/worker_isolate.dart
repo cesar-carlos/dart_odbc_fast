@@ -146,6 +146,8 @@ void _dispatchRequest(
       case SetLogLevelRequest():
       case ValidateConnectionStringRequest():
       case GetDriverCapabilitiesRequest():
+      case SupportsDescribeQueryRequest():
+      case DescribeQueryRequest():
       case GetConnectionDbmsInfoRequest():
       case ConnectRequest():
       case DisconnectRequest():
@@ -246,7 +248,9 @@ void _sendWorkerResponse(
 }) {
   final failed = cause != null ||
       switch (response) {
-        BoolResponse(:final value) => !value,
+        // A negative capability probe is a successful observation.
+        BoolResponse(:final value) =>
+          request is! SupportsDescribeQueryRequest && !value,
         InitializeResponse(:final success) => !success,
         ConnectResponse(:final connectionId) => connectionId == 0,
         IntResponse(:final value) => switch (request) {
@@ -461,6 +465,8 @@ class _WorkerResources {
 
 int? _requestConnection(WorkerRequest request, _WorkerResources resources) =>
     switch (request) {
+      SupportsDescribeQueryRequest(:final connectionId) ||
+      DescribeQueryRequest(:final connectionId) ||
       GetConnectionDbmsInfoRequest(:final connectionId) ||
       DisconnectRequest(:final connectionId) ||
       GetStructuredErrorForConnectionRequest(:final connectionId) ||

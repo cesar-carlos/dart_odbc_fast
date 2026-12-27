@@ -91,6 +91,8 @@ include = [
     "odbc_detect_driver",
     "odbc_get_driver_capabilities",
     "odbc_get_connection_dbms_info",
+    "odbc_describe_query_v1",
+    "odbc_supports_describe_query_v1",
     "odbc_build_upsert_sql",
     "odbc_append_returning_sql",
     "odbc_get_session_init_sql",

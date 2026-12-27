@@ -620,6 +620,38 @@ void main() {
       }
     });
 
+    test('should_probe_the_actual_loaded_library_without_a_connection', () {
+      final bindings = FakeOdbcBindings.production();
+      expect(
+        odbc_bindings.QueryDescriptionBindings(bindings)
+            .supportsDescribeQuery(0),
+        isFalse,
+      );
+    });
+
+    test('optional description rejects an invalid handle on both ABIs', () {
+      final bindings = FakeOdbcBindings.production();
+      using((arena) {
+        const statement = 'SELECT id FROM fixture';
+        final sql = statement.toNativeUtf8(allocator: arena);
+        final output = arena<ffi.Uint8>(128);
+        final written = arena<ffi.Uint32>();
+        expect(
+          odbc_bindings.QueryDescriptionBindings(bindings)
+              .odbc_describe_query_v1(
+            0,
+            sql.cast<ffi.Uint8>(),
+            statement.length,
+            output,
+            128,
+            written,
+          ),
+          -1,
+        );
+        expect(written.value, isZero);
+      });
+    });
+
     test('should_invoke_prepare_execute_and_detect_driver_on_production', () {
       final bindings = FakeOdbcBindings.production();
       final connStr = 'Driver={SQL Server};Server=.'

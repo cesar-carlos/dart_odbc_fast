@@ -507,3 +507,45 @@ mixin _OdbcBindingsConnection on _OdbcBindingsState {
     return fn();
   }
 }
+
+/// Both optional exports must come from the active library.
+extension QueryDescriptionBindings on OdbcBindings {
+  bool get supportsDescriptionApi =>
+      _dylib.providesSymbol('odbc_describe_query_v1') &&
+      _dylib.providesSymbol('odbc_supports_describe_query_v1');
+
+  bool supportsDescribeQuery(int id) {
+    if (!supportsDescriptionApi) return false;
+    final probe = _dylib
+        .lookup<ffi.NativeFunction<ffi.Int32 Function(ffi.Uint32)>>(
+          'odbc_supports_describe_query_v1',
+        )
+        .asFunction<int Function(int)>();
+    return probe(id) == 1;
+  }
+
+  int odbc_describe_query_v1(
+    int id,
+    ffi.Pointer<ffi.Uint8> sql,
+    int length,
+    ffi.Pointer<ffi.Uint8> buffer,
+    int capacity,
+    ffi.Pointer<ffi.Uint32> written,
+  ) {
+    if (!supportsDescriptionApi) return -1;
+    final describe = _dylib
+        .lookup<ffi.NativeFunction<odbc_describe_query_v1_func>>(
+          'odbc_describe_query_v1',
+        )
+        .asFunction<
+            int Function(
+              int,
+              ffi.Pointer<ffi.Uint8>,
+              int,
+              ffi.Pointer<ffi.Uint8>,
+              int,
+              ffi.Pointer<ffi.Uint32>,
+            )>();
+    return describe(id, sql, length, buffer, capacity, written);
+  }
+}

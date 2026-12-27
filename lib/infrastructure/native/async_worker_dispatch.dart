@@ -507,6 +507,8 @@ mixin _AsyncWorkerDispatch on _AsyncOdbcState {
       BulkInsertParallelRequest() =>
         _leastLoadedWorker(),
       DisconnectRequest(:final connectionId) ||
+      SupportsDescribeQueryRequest(:final connectionId) ||
+      DescribeQueryRequest(:final connectionId) ||
       GetConnectionDbmsInfoRequest(:final connectionId) ||
       GetStructuredErrorForConnectionRequest(:final connectionId) ||
       ExecuteQueryParamsRequest(:final connectionId) ||

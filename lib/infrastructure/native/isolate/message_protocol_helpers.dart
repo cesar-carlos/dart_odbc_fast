@@ -78,6 +78,8 @@ enum RequestType {
   xaRollbackActive,
   xaRecover,
   xaResumePrepared,
+  describeQuery,
+  supportsDescribeQuery,
 }
 
 /// Base class for worker requests. All subclasses must be sendable.
@@ -112,6 +114,21 @@ class GetDriverCapabilitiesRequest extends WorkerRequest {
   const GetDriverCapabilitiesRequest(int requestId, this.connectionString)
       : super(requestId, RequestType.getDriverCapabilities);
   final String connectionString;
+}
+
+/// Inspect the current driver without sending SQL.
+class SupportsDescribeQueryRequest extends WorkerRequest {
+  const SupportsDescribeQueryRequest(int requestId, this.connectionId)
+      : super(requestId, RequestType.supportsDescribeQuery);
+  final int connectionId;
+}
+
+/// Prepared result metadata, no execution.
+class DescribeQueryRequest extends WorkerRequest {
+  const DescribeQueryRequest(int requestId, this.connectionId, this.sql)
+      : super(requestId, RequestType.describeQuery);
+  final int connectionId;
+  final String sql;
 }
 
 /// Get live DBMS information JSON payload for an open native connection.

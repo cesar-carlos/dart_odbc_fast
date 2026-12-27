@@ -215,6 +215,21 @@ class AsyncNativeOdbcConnection extends _AsyncOdbcState
 
 /// Opens a regular connection with an explicit numeric result contract.
 extension AsyncNativeTypes on AsyncNativeOdbcConnection {
+  Future<bool> supportsDescribeQuery(int id) async {
+    final response = await _sendRequest<BoolResponse>(
+      SupportsDescribeQueryRequest(_nextRequestId(), id),
+    );
+    return response.value;
+  }
+
+  /// Describes on the worker owning this connection.
+  Future<String?> describeQueryJson(int id, String sql) async {
+    final response = await _sendRequest<AuditPayloadResponse>(
+      DescribeQueryRequest(_nextRequestId(), id, sql),
+    );
+    return response.error == null ? response.payload : null;
+  }
+
   Future<int> connectNativeTypes(String connectionString, int timeoutMs) async {
     if (!_isInitialized) {
       throw const AsyncError(

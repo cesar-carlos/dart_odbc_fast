@@ -2,8 +2,10 @@
 library;
 
 import 'package:odbc_fast/application/repositories/odbc_repository_extensions.dart';
+import 'package:odbc_fast/application/services/odbc_service.dart';
 import 'package:odbc_fast/domain/entities/connection.dart';
 import 'package:odbc_fast/domain/entities/isolation_level.dart';
+import 'package:odbc_fast/domain/entities/odbc_event.dart';
 import 'package:odbc_fast/domain/entities/param_value.dart';
 import 'package:odbc_fast/domain/entities/query_result.dart';
 import 'package:odbc_fast/domain/entities/result_encoding.dart';
@@ -17,6 +19,9 @@ import 'package:result_dart/result_dart.dart';
 import 'package:test/test.dart';
 
 class _FakeRepository implements IOdbcRepository {
+  @override
+  Stream<OdbcEvent> get events => const Stream.empty();
+
   String? capturedConnectionId;
   String? capturedSql;
   List<dynamic>? capturedPositionalParams;
@@ -140,7 +145,70 @@ class _FakeRepository implements IOdbcRepository {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
+class _Describer extends _FakeRepository implements QueryDescriptionRepository {
+  int attempts = 0;
+
+  @override
+  Future<bool> supportsDescribeQuery(String connectionId) async {
+    if (connectionId == 'broken') throw StateError('Probe failed');
+    return connectionId == 'active';
+  }
+
+  @override
+  Future<Result<List<PreparedColumnMetadata>>> describeQuery(
+    String connectionId,
+    String sql,
+  ) async {
+    attempts++;
+    if (sql == 'SELECT bad') {
+      return const Failure(QueryError(message: 'Prepare failed'));
+    }
+    return const Success(
+      [PreparedColumnMetadata(name: 'title', ordinal: 1, sqlType: -9)],
+    );
+  }
+}
+
 void main() {
+  test('should_fail_closed_on_probe_and_never_replay_on_prepare_failure',
+      () async {
+    final repo = _Describer();
+    final service = OdbcService(repo);
+    addTearDown(service.closeEvents);
+    expect(await service.supportsDescribeQuery('broken'), isFalse);
+    expect(
+      (await service.describeQuery('broken', 'SELECT 1')).isError(),
+      isTrue,
+    );
+    expect(repo.attempts, 0);
+    final failure = await service.describeQuery('active', 'SELECT bad');
+    expect(failure.exceptionOrNull(), isA<QueryError>());
+    expect(repo.attempts, 1);
+    expect(repo.capturedSql, isNull);
+  });
+
+  test('description never falls back to execution on legacy backends',
+      () async {
+    const sql = 'SELECT title FROM fixture';
+    final old = _FakeRepository();
+    final legacy = OdbcService(old);
+    addTearDown(legacy.closeEvents);
+    final refused = await legacy.describeQuery('active', sql);
+    expect(refused.exceptionOrNull(), isA<UnsupportedFeatureError>());
+    expect(old.capturedSql, isNull);
+    final repo = _Describer();
+    final service = OdbcService(repo);
+    addTearDown(service.closeEvents);
+    final missing = await service.describeQuery('unknown', sql);
+    expect(missing.isError(), isTrue);
+    final metadata = await service.describeQuery('active', sql);
+    expect(metadata.getOrThrow().single.sqlType, -9);
+    expect(await service.supportsDescribeQuery('active'), isTrue);
+    expect(await legacy.supportsDescribeQuery('active'), isFalse);
+    expect(repo.attempts, 1);
+    expect(repo.capturedSql, isNull);
+  });
+
   late _FakeRepository fake;
   final conn = Connection(
     id: 'conn-repo',

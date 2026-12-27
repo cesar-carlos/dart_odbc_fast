@@ -6,7 +6,7 @@
 
 `odbc_fast` is an ODBC data access package for Dart backed by an in-repo Rust engine over `dart:ffi`.
 
-Current package version: **5.1.2**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
+Current package version: **5.2.0**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
 
 ## Installation
 
@@ -14,7 +14,7 @@ Use a Dart 3 SDK with build hook support. Install the ODBC driver for your datab
 
 ```yaml
 dependencies:
-  odbc_fast: ^5.1.2
+  odbc_fast: ^5.2.0
 ```
 
 Run `dart pub get`. Application code imports `package:odbc_fast/odbc_fast.dart`. For direct FFI access, use `package:odbc_fast/odbc_fast_native.dart`.
@@ -29,6 +29,25 @@ The default remains compatible with 5.0.8, including the driver's textual
 float representation and integer BIT values. The option requires an engine
 with native type support. Older engines report an unsupported feature at
 connection time. Pooled checkouts keep their existing defaults.
+
+### Describe a query before execution
+
+Use the concrete `OdbcService` that opened the direct connection
+(`locator.syncService` or `locator.asyncService`). The optional extension
+requires a matching native engine and PostgreSQL with Unicode psqlODBC.
+
+```dart
+if (await service.supportsDescribeQuery(connectionId)) {
+  final result = await service.describeQuery(connectionId, 'SELECT 1 AS id');
+  final columns = result.getOrThrow();
+  // columns.first.ordinal == 1, columns.first.sqlType == 4 (SQL_INTEGER)
+}
+```
+
+The probe inspects the live driver without SQL. Description prepares one
+unbound SELECT without execution or retry. It can still contact the server.
+Use trusted SQL and handle a failed result even after a successful probe.
+See [prepared metadata](doc/Features/queries.md#prepared-metadata) for restrictions.
 
 ### Deploying a Dart CLI
 

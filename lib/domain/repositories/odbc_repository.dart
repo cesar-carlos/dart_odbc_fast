@@ -1,3 +1,4 @@
+import 'package:odbc_fast/domain/entities/column_metadata.dart';
 import 'package:odbc_fast/domain/entities/param_value.dart' show ParamValue;
 import 'package:odbc_fast/domain/helpers/param_value_conversion.dart'
     show paramValuesFromObjects;
@@ -9,6 +10,7 @@ import 'package:odbc_fast/domain/repositories/i_transaction_repository.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/param_value.dart'
     show ParamValue;
 import 'package:odbc_fast/odbc_fast.dart' show ParamValue;
+import 'package:result_dart/result_dart.dart';
 
 export 'package:odbc_fast/domain/repositories/i_admin_repository.dart';
 export 'package:odbc_fast/domain/repositories/i_connection_repository.dart';
@@ -37,3 +39,29 @@ abstract interface class IOdbcRepository
         ITransactionRepository,
         IPoolRepository,
         IAdminRepository {}
+
+/// Optional metadata-only backend. Existing repositories need no changes.
+abstract interface class QueryDescriptionRepository {
+  /// Native description is restricted to direct connections.
+  Future<bool> supportsDescribeQuery(String connectionId);
+  Future<Result<List<PreparedColumnMetadata>>> describeQuery(
+    String connectionId,
+    String sql,
+  );
+}
+
+// Weak association preserves the public interface of existing concrete
+// repositories, including external classes implementing them.
+final _descriptions = Expando<QueryDescriptionRepository>();
+
+void attachQueryDescription(
+  IOdbcRepository owner,
+  QueryDescriptionRepository port,
+) {
+  _descriptions[owner] = port;
+}
+
+QueryDescriptionRepository? queryDescriptionFor(IOdbcRepository owner) =>
+    owner is QueryDescriptionRepository
+        ? owner as QueryDescriptionRepository
+        : _descriptions[owner];

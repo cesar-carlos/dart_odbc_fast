@@ -65,3 +65,43 @@ class ColumnMetadata {
   @override
   String toString() => 'ColumnMetadata(name: $name, odbcType: $odbcType)';
 }
+
+/// One result column reported during preparation, before execution.
+@immutable
+final class PreparedColumnMetadata {
+  /// Unknown attributes remain null. Duplicate labels retain their positions.
+  const PreparedColumnMetadata({
+    required this.name,
+    required this.ordinal,
+    this.sqlType,
+    this.nativeType,
+    this.size,
+    this.precision,
+    this.scale,
+    this.nullable,
+  });
+
+  /// Driver-provided label.
+  final String name;
+
+  /// One-based result column position.
+  final int ordinal;
+
+  /// Signed ODBC SQL type code, or null for SQL_UNKNOWN_TYPE.
+  final int? sqlType;
+
+  /// Driver-specific type name when available.
+  final String? nativeType;
+
+  /// ODBC column size when reported.
+  final int? size;
+
+  /// Reported precision of an exact numeric type.
+  final int? precision;
+
+  /// Reported scale of an exact numeric type.
+  final int? scale;
+
+  /// Null when the driver cannot determine nullability.
+  final bool? nullable;
+}

@@ -82,6 +82,27 @@ mixin _WorkerIsolateHelpers on _WorkerIsolateState {
           );
         }
 
+      case SupportsDescribeQueryRequest():
+        final supported = conn.supportsDescribeQuery(request.connectionId);
+        _sendWorkerResponse(
+          request,
+          sendPort,
+          conn,
+          BoolResponse(request.requestId, value: supported),
+        );
+      case DescribeQueryRequest():
+        final payload =
+            conn.describeQueryJson(request.connectionId, request.sql);
+        _sendWorkerResponse(
+          request,
+          sendPort,
+          conn,
+          AuditPayloadResponse(
+            request.requestId,
+            payload: payload,
+            error: payload == null ? _workerError(conn) : null,
+          ),
+        );
       case GetConnectionDbmsInfoRequest():
         final payload = conn.getConnectionDbmsInfoJson(request.connectionId);
         if (payload != null) {
@@ -449,6 +470,7 @@ WorkerResponse buildWorkerErrorResponse(WorkerRequest request, String error) {
       );
     case ConnectRequest():
       return ConnectResponse(id, 0, error: error);
+    case SupportsDescribeQueryRequest():
     case DisconnectRequest():
     case CancelStatementRequest():
     case CloseStatementRequest():
@@ -524,6 +546,7 @@ WorkerResponse buildWorkerErrorResponse(WorkerRequest request, String error) {
     case PoolGetStateRequest():
       return PoolStateResponse(id, error: error);
     case GetDriverCapabilitiesRequest():
+    case DescribeQueryRequest():
     case GetConnectionDbmsInfoRequest():
     case PoolGetStateJsonRequest():
       return AuditPayloadResponse(id, error: error);

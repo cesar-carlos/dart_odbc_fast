@@ -151,6 +151,13 @@ class NativeOdbcConnection extends _NativeOdbcState
 
 /// Internal features keep the public backend interfaces unchanged.
 extension NativeResultFeatures on NativeOdbcConnection {
+  bool supportsDescribeQuery(int id) =>
+      _native.rawBindings.supportsDescribeQuery(id);
+
+  /// Prepared query metadata only, without execution.
+  String? describeQueryJson(int id, String sql) =>
+      bindings.PreparedDescriptionFfi(_native).describeQueryJson(id, sql);
+
   bool subscribe(int id, int port) => _native.rawBindings.subscribe(id, port);
 
   int connectNativeTypes(String connectionString, int timeoutMs) {

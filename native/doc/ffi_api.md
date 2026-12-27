@@ -907,6 +907,22 @@ connection string (no active connection required).
 | MySQL         | 1500               | all true   |
 | Unknown       | 1000               | all true   |
 
+### Prepared metadata
+
+Resolve both optional symbols on the active library. Only a return of 1
+from `odbc_supports_describe_query_v1(conn_id)` indicates support.
+`odbc_describe_query_v1(conn_id, sql, sql_len, buffer, buffer_len, out_written)`
+uses a nonempty UTF-8 input and disjoint writable byte buffer and aligned
+uint32 length. All lengths are byte counts. Input and encoded output are
+each limited to 16 MiB. SQLSMALLINT bounds the number of columns and the
+UTF-16 label capacity including the terminator.
+
+Success (0) writes a UTF-8 JSON array without a trailing NUL. Each object
+has `name`, `sqlType`, `size`, `precision`, `scale` and `nullable`. Array
+position determines the ordinal. On insufficient space (-2), the length
+reports required bytes. On failure (-1), a valid length output is zero.
+Do not retry or execute the SQL to recover missing metadata.
+
 ### `odbc_get_connection_dbms_info(conn_id, buffer, buffer_len, out_written) -> int`
 
 Live DBMS introspection for an open connection. Calls

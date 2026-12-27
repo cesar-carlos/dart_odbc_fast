@@ -125,6 +125,17 @@ Quick start (PostgreSQL):
 pwsh scripts/docker_e2e.ps1
 ```
 
+### Prepared description
+
+Use a new disposable PostgreSQL database with Unicode psqlODBC. Set
+`ENABLE_E2E_TESTS=1`, `ODBC_DESCRIBE_TEST_DSN` and `ODBC_FAST_NATIVE_LIBRARY`
+in the process environment. Run `dart test test/e2e/postgres_description_test.dart`
+with `ODBC_DESCRIBE_EXPECT=current` for the new engine and repeat with
+`legacy` and the 5.1.2 library. Set `unsupported` to check an ANSI driver
+against the new engine. Both transports must leave the session marker
+unset. With statement logging enabled, the marker SELECT may appear in
+a parse event only. The separate verification SELECT runs normally.
+
 ---
 
 ## CI scope

@@ -122,6 +122,7 @@ class OdbcRepositoryImpl implements IOdbcRepository {
       emit: _emit,
     );
     _admin = OdbcAdminRunner(ffi: _ffi, state: _state);
+    attachQueryDescription(this, _admin);
     _catalog = OdbcCatalogRunner(
       backend: _backend,
       nativeIdLookup: (id) {

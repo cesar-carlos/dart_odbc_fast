@@ -23,6 +23,8 @@ void main() {
       const ValidateConnectionStringRequest(id, 'DSN=X'),
       const GetDriverCapabilitiesRequest(id, 'DSN=X'),
       const GetConnectionDbmsInfoRequest(id, 1),
+      const SupportsDescribeQueryRequest(id, 1),
+      const DescribeQueryRequest(id, 1, 'SELECT col FROM fixture'),
       const ConnectRequest(id, 'DSN=X'),
       const DisconnectRequest(id, 1),
       ExecuteQueryParamsRequest(id, 1, 'SELECT 1', empty),
@@ -103,7 +105,7 @@ void main() {
 
     expect(
       samples.length,
-      67,
+      69,
       reason: 'keep in sync with WorkerRequest subtypes',
     );
 

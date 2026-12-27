@@ -487,6 +487,14 @@ typedef odbc_get_driver_capabilities_func = ffi.Int32 Function(
   ffi.Uint32,
   ffi.Pointer<ffi.Uint32>,
 );
+typedef odbc_describe_query_v1_func = ffi.Int32 Function(
+  ffi.Uint32,
+  ffi.Pointer<ffi.Uint8>,
+  ffi.Uint32,
+  ffi.Pointer<ffi.Uint8>,
+  ffi.Uint32,
+  ffi.Pointer<ffi.Uint32>,
+);
 typedef odbc_get_connection_dbms_info_func = ffi.Int32 Function(
   ffi.Uint32,
   ffi.Pointer<ffi.Uint8>,

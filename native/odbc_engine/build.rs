@@ -28,6 +28,7 @@ fn main() {
     println!("cargo:rerun-if-changed=cbindgen.toml");
     println!("cargo:rerun-if-changed=odbc_exports.def");
     println!("cargo:rerun-if-changed=src/ffi/mod.rs");
+    println!("cargo:rerun-if-changed=src/ffi/capabilities/postgres_description.rs");
     println!("cargo:rerun-if-changed=src/ffi/query/sync/mod.rs");
     println!("cargo:rerun-if-changed=src/ffi/columnar_decompress.rs");
     println!("cargo:rerun-if-changed=src/observability/telemetry/mod.rs");
