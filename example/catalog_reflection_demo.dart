@@ -1,128 +1,53 @@
-// Schema reflection via the high-level catalog service API.
-//
-// Demonstrates `catalogTables`, `catalogPrimaryKeys`, `catalogForeignKeys`,
-// and `catalogIndexes`. Dialect-specific SQL is resolved in the Rust native
-// catalog layer before results reach Dart.
-//
-// Optional: set `ODBC_EXAMPLE_TABLE` to inspect a specific table name.
-//
-// Run: dart run example/catalog_reflection_demo.dart
-
+// SQLGetInfo identifies the live driver even for DSN-only connections.
+// Use --info for capabilities or ODBC_EXAMPLE_TABLE for a specific table.
 import 'dart:io';
 
 import 'package:odbc_fast/odbc_fast.dart';
-import 'package:result_dart/result_dart.dart';
 
 import 'common.dart';
 
-void main() async {
-  AppLogger.initialize();
+Future<void> main(List<String> args) => withExampleConnection(
+      (locator, service, connection) async {
+        final id = connection.id;
+        final info = (await service.getConnectionDbmsInfo(id)).getOrThrow();
+        final caps = info.capabilities;
+        reportExampleProgress(
+          '${info.dbmsName} ${info.dbmsVersion} (${info.engineId}) '
+          'driver=${caps.driverName} ${caps.driverVersion} '
+          'prepared=${caps.supportsPreparedStatements} '
+          'batch=${caps.supportsBatchOperations} '
+          'streaming=${caps.supportsStreaming}',
+        );
+        if (args.contains('--info')) return;
 
-  final dsn = requireExampleDsn();
-  if (dsn == null) {
-    return;
-  }
-
-  final locator = ServiceLocator()..initialize();
-  final service = locator.syncService;
-
-  final init = await service.initialize();
-  if (init.isError()) {
-    AppLogger.severe('Failed to initialize: ${init.exceptionOrNull()}');
-    return;
-  }
-
-  final connectResult = await service.connect(dsn);
-  final connection = connectResult.getOrNull();
-  if (connection == null) {
-    AppLogger.severe('Connection failed: ${connectResult.exceptionOrNull()}');
-    locator.shutdown();
-    return;
-  }
-
-  AppLogger.info('Connected: ${connection.id}');
-
-  try {
-    final tableName = await _resolveSampleTable(service, connection.id);
-    if (tableName == null) {
-      AppLogger.warning(
-        'No tables found via catalogTables; skipping PK/FK/index lookup.',
-      );
-      return;
-    }
-
-    AppLogger.info('Inspecting table: $tableName');
-    await _logCatalog(
-      'Primary Keys',
-      service.catalogPrimaryKeys(connection.id, tableName),
+        final requested = Platform.environment['ODBC_EXAMPLE_TABLE']?.trim();
+        final table = requested != null && requested.isNotEmpty
+            ? requested
+            : firstTableName(
+                (await service.catalogTables(connectionId: id)).getOrThrow(),
+              );
+        if (table == null) {
+          reportExampleProgress('No named tables found.');
+          return;
+        }
+        final keys = (await service.catalogPrimaryKeys(id, table)).getOrThrow();
+        final foreign =
+            (await service.catalogForeignKeys(id, table)).getOrThrow();
+        final indexes = (await service.catalogIndexes(id, table)).getOrThrow();
+        reportExampleProgress(
+          'Table $table, metadata rows for primary keys=${keys.rowCount} '
+          'foreign keys=${foreign.rowCount} indexes=${indexes.rowCount}',
+        );
+      },
+      profile: OdbcUsageProfile.legacy,
     );
-    await _logCatalog(
-      'Foreign Keys',
-      service.catalogForeignKeys(connection.id, tableName),
-    );
-    await _logCatalog(
-      'Indexes',
-      service.catalogIndexes(connection.id, tableName),
-    );
-  } finally {
-    await service.disconnect(connection.id);
-    locator.shutdown();
-    AppLogger.info('Disconnected.');
-  }
-}
 
-Future<String?> _resolveSampleTable(
-  IOdbcService service,
-  String connectionId,
-) async {
-  final preferred = Platform.environment['ODBC_EXAMPLE_TABLE'];
-  if (preferred != null && preferred.isNotEmpty) {
-    return preferred;
-  }
-
-  final tables = await service.catalogTables(connectionId: connectionId);
-  if (tables.isError()) {
-    AppLogger.warning('catalogTables unavailable: ${tables.exceptionOrNull()}');
-    return 'users';
-  }
-
-  final result = tables.getOrThrow();
-  if (result.isEmpty) {
-    return null;
-  }
-
-  // Prefer a common sample name when present; otherwise take the first row.
-  for (final row in result.rows) {
-    for (final cell in row) {
-      if (cell is String && cell.toLowerCase() == 'users') {
-        return cell;
-      }
-    }
-  }
-
-  for (final row in result.rows) {
-    for (final cell in row) {
-      if (cell is String && cell.isNotEmpty) {
-        return cell;
-      }
-    }
+/// Reads the table name independently of driver column order and casing.
+String? firstTableName(QueryResult tables) {
+  final reader = tables.reader();
+  for (var row = 0; row < tables.rowCount; row++) {
+    final name = reader.cellAs<String>(row, 'TABLE_NAME', ignoreCase: true);
+    if (name != null && name.trim().isNotEmpty) return name;
   }
   return null;
-}
-
-Future<void> _logCatalog(
-  String label,
-  Future<Result<QueryResult>> pending,
-) async {
-  AppLogger.info('=== $label ===');
-  final result = await pending;
-  result.fold(
-    (data) {
-      AppLogger.info('Columns: ${data.columns}');
-      for (final row in data.rows) {
-        AppLogger.info('  ${row.join(' | ')}');
-      }
-    },
-    (error) => AppLogger.warning('Error: $error'),
-  );
 }

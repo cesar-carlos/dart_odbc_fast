@@ -6,6 +6,7 @@ that boundary. For a known symbol, search these tables directly from the root.
 
 ```sh
 python scripts/check_indexes.py --topic "dart run"
+python scripts/check_indexes.py --example savepoint
 ```
 
 | Change | Entry points |

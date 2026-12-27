@@ -16,75 +16,71 @@ import 'package:odbc_fast/odbc_fast_native.dart';
 
 import 'common.dart';
 
-Future<void> main() async {
-  AppLogger.initialize();
+Future<void> main() => runExampleWithDsn((dsn) async {
+      final connectionCount =
+          positiveExampleEnvInt('ODBC_BENCH_CONNECTION_COUNT', 4);
+      final queryCount = positiveExampleEnvInt('ODBC_BENCH_QUERY_COUNT', 24);
+      const poolSize = 4;
+      const maxInFlight = 4;
 
-  final dsn = requireExampleDsn();
-  if (dsn == null) return;
+      final query = exampleEnvOr('ODBC_BENCH_QUERY', 'SELECT 1 AS value');
+      final streamQuery = exampleEnvOr('ODBC_BENCH_STREAM_QUERY', query);
+      final results = [
+        await _benchWorkerPool(
+          label: 'workerCount=1',
+          workerCount: 1,
+          dsn: dsn,
+          connectionCount: connectionCount,
+          queryCount: queryCount,
+          query: query,
+        ),
+        await _benchWorkerPool(
+          label: 'workerCount=4',
+          workerCount: 4,
+          dsn: dsn,
+          connectionCount: connectionCount,
+          queryCount: queryCount,
+          query: query,
+        ),
+        await _benchWorkerPool(
+          label: 'workerCount=4 columnar',
+          workerCount: 4,
+          dsn: dsn,
+          connectionCount: connectionCount,
+          queryCount: queryCount,
+          query: query,
+          resultEncoding: ResultEncoding.columnar,
+        ),
+        await _benchWorkerPool(
+          label: 'workerCount=4 columnar compressed',
+          workerCount: 4,
+          dsn: dsn,
+          connectionCount: connectionCount,
+          queryCount: queryCount,
+          query: query,
+          resultEncoding: ResultEncoding.columnarCompressed,
+        ),
+        await _benchNativePool(
+          dsn: dsn,
+          poolSize: poolSize,
+          taskCount: queryCount,
+          maxInFlight: maxInFlight,
+          query: query,
+        ),
+        await _benchPreparedReuse(
+          dsn: dsn,
+          queryCount: queryCount,
+          query: exampleEnvOr('ODBC_BENCH_PREPARED_QUERY', query),
+        ),
+        await _benchStreaming(
+          dsn: dsn,
+          workerCount: 4,
+          query: streamQuery,
+        ),
+      ];
 
-  final connectionCount = _envInt('ODBC_BENCH_CONNECTION_COUNT', 4);
-  final queryCount = _envInt('ODBC_BENCH_QUERY_COUNT', 24);
-  const poolSize = 4;
-  const maxInFlight = 4;
-
-  final query = _envOr('ODBC_BENCH_QUERY', 'SELECT 1 AS value');
-  final streamQuery = _envOr('ODBC_BENCH_STREAM_QUERY', query);
-  final results = [
-    await _benchWorkerPool(
-      label: 'workerCount=1',
-      workerCount: 1,
-      dsn: dsn,
-      connectionCount: connectionCount,
-      queryCount: queryCount,
-      query: query,
-    ),
-    await _benchWorkerPool(
-      label: 'workerCount=4',
-      workerCount: 4,
-      dsn: dsn,
-      connectionCount: connectionCount,
-      queryCount: queryCount,
-      query: query,
-    ),
-    await _benchWorkerPool(
-      label: 'workerCount=4 columnar',
-      workerCount: 4,
-      dsn: dsn,
-      connectionCount: connectionCount,
-      queryCount: queryCount,
-      query: query,
-      resultEncoding: ResultEncoding.columnar,
-    ),
-    await _benchWorkerPool(
-      label: 'workerCount=4 columnar compressed',
-      workerCount: 4,
-      dsn: dsn,
-      connectionCount: connectionCount,
-      queryCount: queryCount,
-      query: query,
-      resultEncoding: ResultEncoding.columnarCompressed,
-    ),
-    await _benchNativePool(
-      dsn: dsn,
-      poolSize: poolSize,
-      taskCount: queryCount,
-      maxInFlight: maxInFlight,
-      query: query,
-    ),
-    await _benchPreparedReuse(
-      dsn: dsn,
-      queryCount: queryCount,
-      query: _envOr('ODBC_BENCH_PREPARED_QUERY', query),
-    ),
-    await _benchStreaming(
-      dsn: dsn,
-      workerCount: 4,
-      query: streamQuery,
-    ),
-  ];
-
-  _writeResults(results);
-}
+      _writeResults(results);
+    });
 
 Future<_BenchmarkResult> _benchWorkerPool({
   required String label,
@@ -100,12 +96,14 @@ Future<_BenchmarkResult> _benchWorkerPool({
     maxPendingRequests: queryCount * 8,
     requestTimeout: const Duration(seconds: 60),
   );
-  await async.initialize();
   final connections = <int>[];
 
   try {
+    if (!await async.initialize()) throw StateError('Initialization failed.');
     for (var i = 0; i < connectionCount; i++) {
-      connections.add(await async.connect(dsn));
+      final id = await async.connect(dsn);
+      if (id == 0) throw StateError('Connection failed.');
+      connections.add(id);
     }
 
     final elapsed = await _measure(() {
@@ -136,7 +134,7 @@ Future<_BenchmarkResult> _benchWorkerPool({
     );
   } finally {
     for (final connId in connections) {
-      await async.disconnect(connId);
+      await checkNativeCleanup(() => async.disconnect(connId), 'disconnect');
     }
     async.dispose();
   }
@@ -154,17 +152,19 @@ Future<_BenchmarkResult> _benchNativePool({
     maxPendingRequests: poolSize * 4,
     requestTimeout: const Duration(seconds: 60),
   );
-  await async.initialize();
   var poolId = 0;
 
   try {
+    if (!await async.initialize()) throw StateError('Initialization failed.');
     poolId = await async.poolCreate(dsn, poolSize);
+    if (poolId == 0) throw StateError('Pool creation failed.');
     var poolConnectMicros = 0;
     var poolQueryMicros = 0;
     final elapsed = await _measure(() {
-      return _runLimited<void>(taskCount, maxInFlight, (index) async {
+      return runBoundedExampleTasks(taskCount, maxInFlight, (index) async {
         final checkout = Stopwatch()..start();
         final connId = await async.poolGetConnection(poolId);
+        if (connId == 0) throw StateError('Pool checkout failed.');
         checkout.stop();
         poolConnectMicros += checkout.elapsedMicroseconds;
         final querySw = Stopwatch()..start();
@@ -173,7 +173,10 @@ Future<_BenchmarkResult> _benchNativePool({
         } finally {
           querySw.stop();
           poolQueryMicros += querySw.elapsedMicroseconds;
-          await async.poolReleaseConnection(connId);
+          await checkNativeCleanup(
+            () => async.poolReleaseConnection(connId),
+            'poolReleaseConnection',
+          );
         }
       });
     });
@@ -194,7 +197,7 @@ Future<_BenchmarkResult> _benchNativePool({
     );
   } finally {
     if (poolId > 0) {
-      await async.poolClose(poolId);
+      await checkNativeCleanup(() => async.poolClose(poolId), 'poolClose');
     }
     async.dispose();
   }
@@ -208,15 +211,16 @@ Future<_BenchmarkResult> _benchPreparedReuse({
   final async = AsyncNativeOdbcConnection(
     requestTimeout: const Duration(seconds: 60),
   );
-  await async.initialize();
   var connId = 0;
   var stmtId = 0;
 
   try {
+    if (!await async.initialize()) throw StateError('Initialization failed.');
     connId = await async.connect(dsn);
+    if (connId == 0) throw StateError('Connection failed.');
     stmtId = await async.prepare(connId, query);
     if (stmtId == 0) {
-      throw StateError('Prepare failed: ${await async.getError()}');
+      throw StateError('Prepare failed.');
     }
 
     final elapsed = await _measure(() async {
@@ -228,9 +232,7 @@ Future<_BenchmarkResult> _benchPreparedReuse({
           1000,
         );
         if (data == null) {
-          throw StateError(
-            'Prepared execute failed: ${await async.getError()}',
-          );
+          throw StateError('Prepared execute failed.');
         }
       }
     });
@@ -248,10 +250,13 @@ Future<_BenchmarkResult> _benchPreparedReuse({
     );
   } finally {
     if (stmtId > 0) {
-      await async.closeStatement(stmtId);
+      await checkNativeCleanup(
+        () => async.closeStatement(stmtId),
+        'closeStatement',
+      );
     }
     if (connId > 0) {
-      await async.disconnect(connId);
+      await checkNativeCleanup(() => async.disconnect(connId), 'disconnect');
     }
     async.dispose();
   }
@@ -266,11 +271,12 @@ Future<_BenchmarkResult> _benchStreaming({
     workerCount: workerCount,
     requestTimeout: const Duration(seconds: 60),
   );
-  await async.initialize();
   var connId = 0;
 
   try {
+    if (!await async.initialize()) throw StateError('Initialization failed.');
     connId = await async.connect(dsn);
+    if (connId == 0) throw StateError('Connection failed.');
     var batches = 0;
     final elapsed = await _measure(() async {
       await for (final _ in async.streamQueryBatched(connId, query)) {
@@ -291,7 +297,7 @@ Future<_BenchmarkResult> _benchStreaming({
     );
   } finally {
     if (connId > 0) {
-      await async.disconnect(connId);
+      await checkNativeCleanup(() => async.disconnect(connId), 'disconnect');
     }
     async.dispose();
   }
@@ -310,7 +316,7 @@ Future<void> _runQuery(
     resultEncoding: resultEncoding,
   );
   if (result == null) {
-    throw StateError('Query failed: ${await async.getError()}');
+    throw StateError('Query failed.');
   }
 }
 
@@ -321,45 +327,13 @@ Future<Duration> _measure(Future<void> Function() action) async {
   return stopwatch.elapsed;
 }
 
-Future<List<T>> _runLimited<T>(
-  int count,
-  int maxInFlight,
-  Future<T> Function(int index) task,
-) async {
-  final results = List<T?>.filled(count, null);
-  var next = 0;
-
-  Future<void> worker() async {
-    while (true) {
-      final index = next++;
-      if (index >= count) return;
-      results[index] = await task(index);
-    }
-  }
-
-  await Future.wait(List.generate(maxInFlight, (_) => worker()));
-  return results.cast<T>();
-}
-
-String _envOr(String name, String fallback) {
-  final value = Platform.environment[name];
-  if (value != null && value.isNotEmpty) return value;
-  return fallback;
-}
-
-int _envInt(String name, int fallback) {
-  final raw = Platform.environment[name];
-  if (raw == null || raw.isEmpty) return fallback;
-  return int.tryParse(raw) ?? fallback;
-}
-
 double _throughputPerSecond(int units, double elapsedMs) {
   if (elapsedMs <= 0 || units <= 0) return 0;
   return units * 1000.0 / elapsedMs;
 }
 
 void _writeResults(List<_BenchmarkResult> results) {
-  final format = _envOr('ODBC_BENCH_OUTPUT', 'text').toLowerCase();
+  final format = exampleEnvOr('ODBC_BENCH_OUTPUT', 'text').toLowerCase();
   final outFile = Platform.environment['ODBC_BENCH_OUT_FILE'];
   final content = switch (format) {
     'json' => const JsonEncoder.withIndent('  ').convert(

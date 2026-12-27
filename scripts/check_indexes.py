@@ -13,6 +13,7 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]
 FEATURES = "doc/Features/"
 INDEX = FEATURES + "README.md"
+EXAMPLES = "example/README.md"
 RULES = ".cursor/rules/"
 SELECTOR = RULES + "rules_index.mdc"
 GLOBALS = {"rules_index.mdc", "general_rules.mdc", "error_handling.mdc"}
@@ -120,6 +121,35 @@ def lookup(topic):
                 for label, cell in [("source", source), ("check", checks)]:
                     for url in LINK.findall(cell):
                         yield f"  {label}  {target(path, url)}"
+
+
+def example_rows(body):
+    """Share the Markdown task rows between lookup and validation."""
+    for match in re.finditer(r"^\| \[([^\]]+)\]\(([^)]+\.dart)\) \| ([^|\n]+) \|$",
+                             body, re.MULTILINE):
+        name, url, options = match.groups()
+        yield target(EXAMPLES, url), name, options
+
+
+def lookup_example(topic):
+    """Read only the example catalogue and return matching task rows."""
+    body = (ROOT / EXAMPLES).read_text(encoding="utf-8")
+    for path, name, options in example_rows(body):
+        row = f"{path}  {name}  {options}"
+        if topic.casefold() in row.casefold():
+            yield row
+
+
+def check_examples(files, docs, errors):
+    expected = {p for p in files if p.startswith("example/") and p.endswith(".dart")}
+    expected.discard("example/common.dart")
+    seen = set()
+    for path, _, _ in example_rows(docs.get(EXAMPLES, "")):
+        if path in seen or path not in expected:
+            errors.append(f"{EXAMPLES}: duplicate or invalid example {path}")
+        seen.add(path)
+    for path in expected - seen:
+        errors.append(f"{EXAMPLES}: missing example row for {path}")
 
 
 def check_routes(docs, links, errors):
@@ -278,6 +308,7 @@ def validate(files, texts):
     errors = []
     docs, links = check_links(files, texts, errors)
     check_routes(docs, links, errors)
+    check_examples(files, docs, errors)
     check_rules(files, texts, errors)
     check_skills(files, texts, errors)
     check_workflows(texts, errors)
@@ -287,12 +318,16 @@ def validate(files, texts):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--topic", help="Show matching implementation rows instead of auditing")
+    search = parser.add_mutually_exclusive_group()
+    search.add_argument("--example", help="Find runnable examples by task, filename or API")
+    search.add_argument("--topic", help="Show matching implementation rows instead of auditing")
     args = parser.parse_args()
-    if args.topic is not None:
-        matches = list(lookup(args.topic.strip())) if args.topic.strip() else []
+    if args.topic is not None or args.example is not None:
+        query = (args.example or args.topic or "").strip()
+        find, index = (lookup_example, EXAMPLES) if args.example is not None else (lookup, INDEX)
+        matches = list(find(query)) if query else []
         if not matches:
-            sys.exit(f"No matching route. See {INDEX}")
+            sys.exit(f"No matching route. See {index}")
         print(*matches, sep="\n")
         sys.exit(0)
     problems = validate(*collect())

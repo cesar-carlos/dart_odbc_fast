@@ -3,6 +3,7 @@
 // Run: dart run example/multi_result_performance_benchmark.dart
 //
 // Requires ODBC_TEST_DSN or ODBC_DSN. Optional:
+//   ODBC_BENCH_TABLE           - table or schema.table (default sys.objects)
 //   ODBC_MULTI_BENCH_ROWS      — rows per SELECT (default 5000)
 //   ODBC_MULTI_BENCH_SETS      — SELECT statements in the batch (default 3)
 //   ODBC_MULTI_BENCH_WARMUP    — warmup iterations (default 1)
@@ -17,125 +18,130 @@ import 'package:result_dart/result_dart.dart';
 
 import 'common.dart';
 
-Future<void> main() async {
-  AppLogger.initialize();
+Future<void> main() => runExampleWithDsn((dsn) async {
+      final rows = positiveExampleEnvInt('ODBC_MULTI_BENCH_ROWS', 5000);
+      final sets = positiveExampleEnvInt('ODBC_MULTI_BENCH_SETS', 3);
+      final warmup = int.parse(exampleEnvOr('ODBC_MULTI_BENCH_WARMUP', '1'));
+      if (warmup < 0) throw ArgumentError('Expected a nonnegative warmup.');
+      final iters = positiveExampleEnvInt('ODBC_MULTI_BENCH_ITERS', 5);
+      final fetchSize = positiveExampleEnvInt('ODBC_MULTI_BENCH_FETCH', 1000);
+      final chunkSize =
+          positiveExampleEnvInt('ODBC_MULTI_BENCH_CHUNK', 1024 * 1024);
+      final sql = _buildBatchSql(rows: rows, sets: sets);
 
-  final dsn = requireExampleDsn();
-  if (dsn == null) {
-    return;
-  }
+      await _withConnections(dsn, (sync, syncId, asyncSvc, asyncId) async {
+        reportExampleProgress(
+          'multi-result bench rows=$rows sets=$sets '
+          'fetchSize=$fetchSize chunkSize=$chunkSize '
+          'warmup=$warmup iters=$iters',
+        );
+        await _warmup(
+          sync,
+          syncId,
+          asyncSvc,
+          asyncId,
+          sql,
+          warmup,
+          fetchSize: fetchSize,
+          chunkSize: chunkSize,
+        );
+        stdout.writeln('warmup done');
 
-  final rows = _envInt('ODBC_MULTI_BENCH_ROWS', 5000);
-  final sets = _envInt('ODBC_MULTI_BENCH_SETS', 3);
-  final warmup = _envInt('ODBC_MULTI_BENCH_WARMUP', 1);
-  final iters = _envInt('ODBC_MULTI_BENCH_ITERS', 5);
-  final fetchSize = _envInt('ODBC_MULTI_BENCH_FETCH', 1000);
-  final chunkSize = _envInt('ODBC_MULTI_BENCH_CHUNK', 1024 * 1024);
-  final sql = _buildBatchSql(rows: rows, sets: sets);
+        final buffered = await _timeBuffered(sync, syncId, sql, iters);
+        final streamSync = await _timeResultStream<QueryResultMultiItem>(
+          iters,
+          createStream: () => sync.streamQueryMulti(
+            syncId,
+            sql,
+            fetchSize: fetchSize,
+            chunkSize: chunkSize,
+          ),
+          resultSetRows: (item) => item.resultSet?.rowCount ?? 0,
+        );
+        final streamAsync = await _timeResultStream<QueryResultMultiItem>(
+          iters,
+          createStream: () => asyncSvc.streamQueryMulti(
+            asyncId,
+            sql,
+            fetchSize: fetchSize,
+            chunkSize: chunkSize,
+          ),
+          resultSetRows: (item) => item.resultSet?.rowCount ?? 0,
+        );
+        final streamBatches =
+            await _timeResultStream<QueryResultMultiBatchItem>(
+          iters,
+          createStream: () => asyncSvc.streamQueryMultiBatches(
+            asyncId,
+            sql,
+            fetchSize: fetchSize,
+            chunkSize: chunkSize,
+          ),
+          resultSetRows: (item) => item.resultSet?.rowCount ?? 0,
+        );
 
+        _printResult('executeQueryMultiFull (sync)', buffered);
+        _printResult('streamQueryMulti (sync)', streamSync);
+        _printResult('streamQueryMulti (async)', streamAsync);
+        _printResult(
+          'streamQueryMultiBatches (async, bounded memory)',
+          streamBatches,
+        );
+      });
+    });
+
+Future<void> _withConnections(
+  String dsn,
+  Future<void> Function(IOdbcService, String, IOdbcService, String) compare,
+) async {
   final locator = ServiceLocator()..initialize(useAsync: true);
-  final sync = locator.syncService;
-  final asyncSvc = locator.asyncService;
-
-  final init = await sync.initialize();
-  if (init.isError()) {
-    init.fold((_) {}, (e) => AppLogger.severe('Init failed: $e'));
-    return;
-  }
-  final asyncInit = await asyncSvc.initialize();
-  if (asyncInit.isError()) {
-    asyncInit.fold((_) {}, (e) => AppLogger.severe('Async init failed: $e'));
-    return;
-  }
-
-  final syncConn = (await sync.connect(dsn)).getOrNull();
-  final asyncConn = (await asyncSvc.connect(dsn)).getOrNull();
-  if (syncConn == null || asyncConn == null) {
-    AppLogger.severe('Connect failed');
-    return;
-  }
-
   try {
-    stdout
-      ..writeln(
-        'multi-result bench rows=$rows sets=$sets '
-        'fetchSize=$fetchSize chunkSize=$chunkSize '
-        'warmup=$warmup iters=$iters',
-      )
-      ..writeln('SQL preview: ${sql.replaceAll('\n', ' ').trim()}');
-    AppLogger.info(
-      'multi-result bench rows=$rows sets=$sets '
-      'fetchSize=$fetchSize chunkSize=$chunkSize '
-      'warmup=$warmup iters=$iters',
-    );
-
-    await _warmup(
-      sync,
-      syncConn.id,
-      asyncSvc,
-      asyncConn.id,
-      sql,
-      warmup,
-      fetchSize: fetchSize,
-      chunkSize: chunkSize,
-    );
-    stdout.writeln('warmup done');
-
-    final buffered = await _timeBuffered(sync, syncConn.id, sql, iters);
-    final streamSync = await _timeResultStream<QueryResultMultiItem>(
-      iters,
-      createStream: () => sync.streamQueryMulti(
-        syncConn.id,
-        sql,
-        fetchSize: fetchSize,
-        chunkSize: chunkSize,
-      ),
-      resultSetRows: (item) => item.resultSet?.rowCount ?? 0,
-    );
-    final streamAsync = await _timeResultStream<QueryResultMultiItem>(
-      iters,
-      createStream: () => asyncSvc.streamQueryMulti(
-        asyncConn.id,
-        sql,
-        fetchSize: fetchSize,
-        chunkSize: chunkSize,
-      ),
-      resultSetRows: (item) => item.resultSet?.rowCount ?? 0,
-    );
-    final streamBatches = await _timeResultStream<QueryResultMultiBatchItem>(
-      iters,
-      createStream: () => asyncSvc.streamQueryMultiBatches(
-        asyncConn.id,
-        sql,
-        fetchSize: fetchSize,
-        chunkSize: chunkSize,
-      ),
-      resultSetRows: (item) => item.resultSet?.rowCount ?? 0,
-    );
-
-    _printResult('executeQueryMultiFull (sync)', buffered);
-    _printResult('streamQueryMulti (sync)', streamSync);
-    _printResult('streamQueryMulti (async)', streamAsync);
-    _printResult(
-      'streamQueryMultiBatches (async, bounded memory)',
-      streamBatches,
-    );
+    final sync = locator.syncService;
+    final asyncSvc = locator.asyncService;
+    (await sync.initialize()).getOrThrow();
+    (await asyncSvc.initialize()).getOrThrow();
+    final syncConn = (await sync.connect(dsn)).getOrThrow();
+    try {
+      final asyncConn = (await asyncSvc.connect(dsn)).getOrThrow();
+      try {
+        await compare(sync, syncConn.id, asyncSvc, asyncConn.id);
+      } finally {
+        reportExampleCleanup(
+          await asyncSvc.disconnect(asyncConn.id),
+          'async disconnect',
+        );
+      }
+    } finally {
+      reportExampleCleanup(
+        await sync.disconnect(syncConn.id),
+        'sync disconnect',
+      );
+    }
   } finally {
-    await sync.disconnect(syncConn.id);
-    await asyncSvc.disconnect(asyncConn.id);
     locator.shutdown();
   }
 }
 
 String _buildBatchSql({required int rows, required int sets}) {
-  // Prefer the same table as other heavy benches.
-  // Override with ODBC_BENCH_TABLE.
-  final table = Platform.environment['ODBC_BENCH_TABLE']?.trim();
-  final tableName = (table == null || table.isEmpty) ? 'Produto' : table;
+  final tableName = benchmarkTable(Platform.environment['ODBC_BENCH_TABLE']);
   final parts = <String>[
     for (var i = 0; i < sets; i++) 'SELECT TOP ($rows) * FROM $tableName',
   ];
   return parts.join(';\n');
+}
+
+/// Quotes a simple SQL Server table or schema.table for the benchmark.
+String benchmarkTable(String? table) {
+  final name = table?.trim() ?? '';
+  if (name.isEmpty) return '[sys].[objects]';
+  final parts = name.split('.');
+  final identifier = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,127}$');
+  if (parts.length > 2 || !parts.every(identifier.hasMatch)) {
+    throw ArgumentError(
+      'Expected a table or schema.table in ODBC_BENCH_TABLE.',
+    );
+  }
+  return parts.map((part) => '[$part]').join('.');
 }
 
 Future<void> _warmup(
@@ -149,25 +155,31 @@ Future<void> _warmup(
   required int chunkSize,
 }) async {
   for (var i = 0; i < warmup; i++) {
-    await sync.executeQueryMultiFull(syncId, sql);
-    await for (final _ in sync.streamQueryMulti(
+    (await sync.executeQueryMultiFull(syncId, sql)).getOrThrow();
+    await for (final result in sync.streamQueryMulti(
       syncId,
       sql,
       fetchSize: fetchSize,
       chunkSize: chunkSize,
-    )) {}
-    await for (final _ in asyncSvc.streamQueryMulti(
+    )) {
+      result.getOrThrow();
+    }
+    await for (final result in asyncSvc.streamQueryMulti(
       asyncId,
       sql,
       fetchSize: fetchSize,
       chunkSize: chunkSize,
-    )) {}
-    await for (final _ in asyncSvc.streamQueryMultiBatches(
+    )) {
+      result.getOrThrow();
+    }
+    await for (final result in asyncSvc.streamQueryMultiBatches(
       asyncId,
       sql,
       fetchSize: fetchSize,
       chunkSize: chunkSize,
-    )) {}
+    )) {
+      result.getOrThrow();
+    }
   }
 }
 
@@ -184,11 +196,7 @@ Future<_Timed> _timeBuffered(
     final sw = Stopwatch()..start();
     final result = await service.executeQueryMultiFull(connectionId, sql);
     sw.stop();
-    final items = result.getOrNull();
-    if (items == null) {
-      result.fold((_) {}, (e) => AppLogger.severe('buffered failed: $e'));
-      break;
-    }
+    final items = result.getOrThrow();
     lastItems = items.items.length;
     lastRows = items.resultSets.fold<int>(
       0,
@@ -211,26 +219,11 @@ Future<_Timed> _timeResultStream<T extends Object>(
     final sw = Stopwatch()..start();
     var items = 0;
     var rows = 0;
-    var failed = false;
     await for (final chunk in createStream()) {
-      chunk.fold(
-        (item) {
-          items++;
-          rows += resultSetRows(item);
-        },
-        (e) {
-          failed = true;
-          AppLogger.severe('stream failed: $e');
-        },
-      );
-      if (failed) {
-        break;
-      }
+      rows += resultSetRows(chunk.getOrThrow());
+      items++;
     }
     sw.stop();
-    if (failed) {
-      break;
-    }
     lastItems = items;
     lastRows = rows;
     samples.add(sw.elapsedMilliseconds);
@@ -239,11 +232,6 @@ Future<_Timed> _timeResultStream<T extends Object>(
 }
 
 void _printResult(String name, _Timed timed) {
-  if (timed.samples.isEmpty) {
-    stdout.writeln('$name: no samples');
-    AppLogger.warning('$name: no samples');
-    return;
-  }
   final sorted = List<int>.of(timed.samples)..sort();
   final median = sorted[sorted.length ~/ 2];
   final best = sorted.first;
@@ -253,16 +241,7 @@ void _printResult(String name, _Timed timed) {
   final line = '$name: median=${median}ms best=${best}ms worst=${worst}ms '
       'items=${timed.items} rows=${timed.rows} rows/s≈$rowsPerSec '
       'samples=${timed.samples}';
-  stdout.writeln(line);
-  AppLogger.info(line);
-}
-
-int _envInt(String key, int fallback) {
-  final raw = Platform.environment[key];
-  if (raw == null || raw.isEmpty) {
-    return fallback;
-  }
-  return int.tryParse(raw) ?? fallback;
+  reportExampleProgress(line);
 }
 
 class _Timed {

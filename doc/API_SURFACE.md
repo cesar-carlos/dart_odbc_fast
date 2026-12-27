@@ -434,7 +434,7 @@ Métodos: `sqlstate()`, `native_code()`, `message()`, `is_retryable()`,
 | `ConsoleExporter` | Exporter para stdout. |
 | `OtlpExporter` | Exporter HTTP OTLP (feature `observability`). |
 | `TelemetryExporter` (trait) | Interface comum. |
-| FFI: `otel_init` … `otel_shutdown` | Bindings OpenTelemetry (ver §1.20). |
+| FFI: `otel_init` … `otel_shutdown` | Bindings OpenTelemetry (ver $1.20). |
 
 ### 2.11 `versioning::` — protocolo & ABI
 
@@ -541,7 +541,7 @@ ou de infraestrutura que o barrel principal omite de propósito:
 Regra prática: **aplicação** → `odbc_fast.dart`; **demo/benchmark que fala FFI
 direto ou monta `OdbcRepositoryImpl`** → acrescente `odbc_fast_native.dart`.
 Evite `package:odbc_fast/infrastructure/...` em código de produto salvo símbolos
-ainda não expostos (ver matriz em [`example/README.md`](../example/README.md)).
+ainda não expostos. Consulte os [exemplos por tarefa](../example/README.md).
 
 ### 7.2 Tabela de arquivos
 

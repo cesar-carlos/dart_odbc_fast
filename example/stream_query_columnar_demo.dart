@@ -31,4 +31,5 @@ Future<void> main() => withExampleConnection(
             'elapsedUs=${stopwatch.elapsedMicroseconds}');
       },
       profile: OdbcUsageProfile.balancedServer,
+      options: const ConnectionOptions(nativeTypes: true),
     );

@@ -27,10 +27,12 @@ Future<void> main() => withExampleConnection(
         );
       },
       profile: OdbcUsageProfile.balancedServer,
+      options: const ConnectionOptions(nativeTypes: true),
     );
 
 /// Resolves a column once and consumes typed arrays without row maps.
-/// Decimal columns may be string-backed; request FLOAT/DOUBLE for this path.
+///
+/// Request FLOAT/DOUBLE with native types. DECIMAL can remain text.
 num sumNonNullScores(TypedColumnarResult result) {
   final column = result.columns.firstWhere(
     (column) => column.name.toLowerCase() == 'score',

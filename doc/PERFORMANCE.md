@@ -567,7 +567,7 @@ Standalone `my_test` files default `chunkSize` to **1 MiB** when
 Dart `streamFetch` seeds the FFI buffer from the stream `chunkSize` so the first
 allocation matches the native copy budget (`streamCallWithBuffer(initialSize:)`).
 
-See also `example/recommended_performance_patterns_demo.dart`.
+Compare row and columnar presets with `dart run example/streaming_demo.dart --profile` in the [example index](../example/README.md#queries-and-streams).
 
 For live tests, worker stress tests and their opt-in flags, see the [testing guide](TESTING.md#canonical-opt-in-environment-variables).
 
@@ -604,7 +604,7 @@ dart test test/performance/crud_latency_benchmark_test.dart --reporter expanded
 dart test test/performance/protocol_performance_test.dart
 ```
 
-Example for parallel bulk insert: `example/bulk_insert_parallel_demo.dart`.
+On a disposable SQL Server database, run `dart run example/bulk_insert_demo.dart --parallel` with the [bulk prerequisites](../example/README.md#writes-and-transactions).
 
 ### Mass UPDATE / DELETE
 

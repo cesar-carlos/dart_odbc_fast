@@ -6,54 +6,50 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:odbc_fast/odbc_fast.dart';
 import 'package:odbc_fast/odbc_fast_native.dart';
 
 import 'common.dart';
 
-Future<void> main() async {
-  AppLogger.initialize();
+Future<void> main() => runExampleWithDsn((dsn) async {
+      final query =
+          exampleEnvOr('ODBC_STREAM_BENCH_QUERY', 'SELECT 1 AS value');
+      final fetchSize =
+          positiveExampleEnvInt('ODBC_STREAM_BENCH_FETCH_SIZE', 1000);
+      final chunkSize =
+          positiveExampleEnvInt('ODBC_STREAM_BENCH_CHUNK_SIZE', 1024 * 1024);
 
-  final dsn = requireExampleDsn();
-  if (dsn == null) return;
-
-  final query = _envOr('ODBC_STREAM_BENCH_QUERY', 'SELECT 1 AS value');
-  final fetchSize = _envInt('ODBC_STREAM_BENCH_FETCH_SIZE', 1000);
-  final chunkSize = _envInt('ODBC_STREAM_BENCH_CHUNK_SIZE', 1024 * 1024);
-
-  final native = NativeOdbcConnection();
-  if (!native.initialize()) {
-    AppLogger.severe('ODBC environment initialization failed');
-    return;
-  }
-
-  final connId = native.connect(dsn);
-  if (connId == 0) {
-    AppLogger.severe('Connection failed: ${native.getError()}');
-    return;
-  }
-
-  try {
-    final results = <_StreamingBenchmarkResult>[
-      await _benchStreamQuery(
-        native,
-        connId,
-        query,
-        chunkSize: chunkSize,
-      ),
-      await _benchStreamQueryBatched(
-        native,
-        connId,
-        query,
-        fetchSize: fetchSize,
-        chunkSize: chunkSize,
-      ),
-    ];
-    _writeResults(results);
-  } finally {
-    native.disconnect(connId);
-  }
-}
+      final native = NativeOdbcConnection();
+      var connId = 0;
+      try {
+        if (!native.initialize()) throw StateError('Initialization failed.');
+        connId = native.connect(dsn);
+        if (connId == 0) throw StateError('Connection failed.');
+        final results = <_StreamingBenchmarkResult>[
+          await _benchStreamQuery(
+            native,
+            connId,
+            query,
+            chunkSize: chunkSize,
+          ),
+          await _benchStreamQueryBatched(
+            native,
+            connId,
+            query,
+            fetchSize: fetchSize,
+            chunkSize: chunkSize,
+          ),
+        ];
+        _writeResults(results);
+      } finally {
+        if (connId != 0) {
+          await checkNativeCleanup(
+            () async => native.disconnect(connId),
+            'disconnect',
+          );
+        }
+        native.dispose();
+      }
+    });
 
 Future<_StreamingBenchmarkResult> _benchStreamQuery(
   NativeOdbcConnection native,
@@ -114,7 +110,7 @@ Future<_StreamingBenchmarkResult> _benchStreamQueryBatched(
 }
 
 void _writeResults(List<_StreamingBenchmarkResult> results) {
-  final format = _envOr('ODBC_STREAM_BENCH_OUTPUT', 'text').toLowerCase();
+  final format = exampleEnvOr('ODBC_STREAM_BENCH_OUTPUT', 'text').toLowerCase();
   final outFile = Platform.environment['ODBC_STREAM_BENCH_OUT_FILE'];
   final content = switch (format) {
     'json' => const JsonEncoder.withIndent('  ').convert(
@@ -159,20 +155,6 @@ String _toCsv(List<_StreamingBenchmarkResult> results) {
     ].join(',');
   });
   return [header, ...rows].join('\n');
-}
-
-String _envOr(String name, String fallback) {
-  final value = Platform.environment[name];
-  if (value != null && value.isNotEmpty) return value;
-  return fallback;
-}
-
-int _envInt(String name, int fallback) {
-  final raw = Platform.environment[name];
-  if (raw == null || raw.isEmpty) return fallback;
-  final parsed = int.tryParse(raw);
-  if (parsed == null || parsed < 1) return fallback;
-  return parsed;
 }
 
 final class _StreamingBenchmarkResult {

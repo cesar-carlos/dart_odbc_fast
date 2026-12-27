@@ -79,33 +79,8 @@ void main() {
       );
     });
 
-    test('should_keep_example_readme_links_pointing_to_existing_files', () {
-      final exampleReadme = _readRepoFile('example/README.md');
-      final dartLinks = RegExp(r'\]\(([^)]+\.dart)\)')
-          .allMatches(exampleReadme)
-          .map((match) => match.group(1)!)
-          .toSet();
-
-      expect(dartLinks, isNotEmpty);
-      for (final link in dartLinks) {
-        final path = link.split('/').join(Platform.pathSeparator);
-        expect(
-          File('example${Platform.pathSeparator}$path').existsSync(),
-          isTrue,
-          reason: 'example/README.md links to missing file "$link"',
-        );
-      }
-    });
-
-    test('should_catalogue_every_example_entrypoint', () {
-      final catalogue = _readRepoFile('example/README.md');
-      final examples = Directory('example').listSync().whereType<File>().where(
-            (file) => file.path.endsWith('.dart'),
-          );
-      for (final example in examples) {
-        final name = example.uri.pathSegments.last;
-        expect(catalogue, contains(']($name)'), reason: '$name is not indexed');
-      }
+    test('should_link_the_shared_example_setup', () {
+      expect(_readRepoFile('example/README.md'), contains('](common.dart)'));
     });
 
     test('should_keep_documented_example_commands_resolvable', () {
@@ -114,6 +89,8 @@ void main() {
         'README.md',
         'example/README.md',
         'doc/PERFORMANCE.md',
+        'doc/version/RELEASE_AUTOMATION.md',
+        'scripts/build.py',
       ]) {
         for (final match in command.allMatches(_readRepoFile(path))) {
           expect(File(match.group(1)!).existsSync(), isTrue, reason: path);

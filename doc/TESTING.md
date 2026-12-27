@@ -22,7 +22,8 @@ describes the checks and fixtures. CI runs them before compiling Rust.
 ## Issue 22 regressions
 
 The CLI suite also checks `dart run` in a separate app using the dependency
-cache. SQL Server coverage includes the subsequent `nativeTypes` opt-in.
+cache. SQL Server coverage includes the `nativeTypes` opt-in and runs the
+row reader and both columnar examples against the same nullable FLOAT input.
 The [CI matrix](../.github/workflows/ci.yml) owns the expected case counts.
 
 Build the engine from the checkout with
@@ -46,7 +47,7 @@ on both the Cargo build and the Cargo test command before `--test`.
 A skipped case is a validation gap.
 
 ```sh
-dart test -j 1 -r expanded test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart test/e2e/mssql_native_types_test.dart
+dart test -j 1 -r expanded test/e2e/mssql_large_parameters_test.dart test/e2e/mssql_unicode_sql_test.dart test/e2e/mssql_native_types_test.dart test/e2e/mssql_examples_test.dart
 cargo test --manifest-path native/Cargo.toml --locked -p odbc_engine --features test-helpers --test e2e_statement_reuse_test should_preserve_large_sql_server_text_when_executing_parameter_batches -- --exact
 ```
 
@@ -215,6 +216,7 @@ inferring a current percentage from this historical run.
 | `E2E_MSSQL_DIRECTED_OUT_MULTI` | Dart        | `1` — SQL Server DRT1 + multi-result E2E test.               |
 | `E2E_ORACLE_REFCURSOR`         | Rust        | `1` — Oracle ref cursor E2E test.                            |
 | `ODBC_EXAMPLE_DISABLE_DSN`     | Examples    | `1` — force examples to skip DB work for DSN-free smoke runs. |
+| `ODBC_BULK_DATABASE`           | Examples    | Exact SQL Server test catalog required for [scratch writes](../example/README.md#writes-and-transactions). |
 
 Other docs and runbooks may link to this table, but this section owns the
 canonical spelling and opt-in meaning for live-driver flags.

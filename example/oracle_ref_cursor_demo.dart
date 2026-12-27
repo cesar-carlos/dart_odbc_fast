@@ -17,10 +17,10 @@ import 'package:odbc_fast/odbc_fast.dart';
 
 import 'common.dart';
 
-void main() async {
+Future<void> main() async {
   AppLogger.initialize();
 
-  final sql = Platform.environment['ODBC_ORACLE_REFCURSOR_CALL'];
+  final sql = Platform.environment['ODBC_ORACLE_REFCURSOR_CALL']?.trim();
   if (sql == null || sql.isEmpty) {
     const message =
         'ODBC_ORACLE_REFCURSOR_CALL not set; skipping Oracle ref cursor demo.';
@@ -29,56 +29,27 @@ void main() async {
     return;
   }
 
-  final dsn = requireExampleDsn();
-  if (dsn == null) {
-    return;
-  }
-
-  final locator = ServiceLocator()..initialize();
-  final service = locator.syncService;
-
-  if ((await service.initialize()).isError()) {
-    AppLogger.severe('initialize failed');
-    return;
-  }
-  final connect = await service.connect(dsn);
-  if (connect.isError()) {
-    AppLogger.severe('connect: ${connect.exceptionOrNull()}');
-    locator.shutdown();
-    return;
-  }
-
-  final connId = connect.getOrThrow().id;
-  try {
-    final result = await service.executeQueryDirectedParams(
-      connId,
-      sql,
-      const [
-        DirectedParam(
-          value: ParamValueRefCursorOut(),
-          direction: ParamDirection.output,
-        ),
-      ],
-    );
-    result.fold(
-      (ok) {
-        AppLogger.info(
-          'Oracle ref cursor result sets: ${ok.refCursorResults.length}',
-        );
-        for (final (index, cursor) in ok.refCursorResults.indexed) {
-          AppLogger.info(
-            '  cursor[$index]: rows=${cursor.rowCount}, '
-            'columns=${cursor.columns.join(', ')}',
-          );
-        }
-      },
-      (error) => AppLogger.severe(
-        'ref cursor call failed: $error. Confirm this is an Oracle DSN and '
-        'the call text contains one ? marker per ParamValueRefCursorOut.',
-      ),
-    );
-  } finally {
-    await service.disconnect(connId);
-    locator.shutdown();
-  }
+  await withExampleConnection(
+    (locator, service, connection) async {
+      final result = (await service.executeQueryDirectedParams(
+        connection.id,
+        sql,
+        const [
+          DirectedParam(
+            value: ParamValueRefCursorOut(),
+            direction: ParamDirection.output,
+          ),
+        ],
+      ))
+          .getOrThrow();
+      reportExampleProgress(
+        'Oracle ref cursor result sets: ${result.refCursorResults.length}',
+      );
+      for (final (index, cursor) in result.refCursorResults.indexed) {
+        reportExampleProgress('cursor[$index] rows=${cursor.rowCount} '
+            'columns=${cursor.columns.length}');
+      }
+    },
+    profile: OdbcUsageProfile.legacy,
+  );
 }

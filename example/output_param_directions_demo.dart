@@ -1,21 +1,10 @@
-// Demonstrates DRT1 [serializeDirectedParams] and
-// [IOdbcService.executeQueryDirectedParams].
-//
-// Native support covers scalar/text `OUT` / `INOUT`, `OUT1` result trailers,
-// `MULT + OUT1` for stored procedures that return extra result items, and the
-// Oracle-only `ParamValueRefCursorOut` marker. Binary `OUT` / `INOUT`, TVP and
-// the exhaustive `SqlDataType` x direction matrix remain product-gated; see
-// `doc/notes/TYPE_MAPPING.md` section 3.1.
-//
-// Run: `dart run example/output_param_directions_demo.dart`
-// Optional: set `ODBC_TEST_DSN` (see `example/common.dart`) to run a live
-// `SELECT CAST(? AS INT)` with a directed *input* parameter (same DRT1 path).
-
+// Encode IN, OUT and INOUT offline. The optional live query binds IN only.
+// See doc/notes/TYPE_MAPPING.md for driver-specific output support.
 import 'package:odbc_fast/odbc_fast.dart';
 
 import 'common.dart';
 
-void main() async {
+Future<void> main() async {
   AppLogger.initialize();
 
   final drt1 = serializeDirectedParams([
@@ -25,7 +14,7 @@ void main() async {
       direction: ParamDirection.output,
     ),
   ]);
-  AppLogger.info(
+  reportExampleProgress(
     'DRT1 sample: ${drt1.length} bytes (OUT slot as ParamValueNull)',
   );
 
@@ -36,7 +25,7 @@ void main() async {
       type: SqlDataType.nVarChar(length: 40),
     ),
   ]);
-  AppLogger.info(
+  reportExampleProgress(
     'Legacy v0 from directed (input-only): ${inOnly.length} params',
   );
 
@@ -52,75 +41,21 @@ void main() async {
       direction: ParamDirection.inOut,
     ),
   ]);
-  AppLogger.info(
+  reportExampleProgress(
     'DRT1 scalar/text OUT+INOUT sample: ${textOut.length} bytes',
   );
 
-  final oracleRefCursor = serializeDirectedParams([
-    const DirectedParam(
-      value: ParamValueRefCursorOut(),
-      direction: ParamDirection.output,
-    ),
-  ]);
-  AppLogger.info(
-    'DRT1 Oracle REF CURSOR marker sample: ${oracleRefCursor.length} bytes '
-    '(rows arrive later in QueryResult.refCursorResults via RC1 trailer)',
+  // Binary OUT is rejected locally. Use the Oracle example for REF CURSOR.
+  await withExampleConnection(
+    (locator, service, connection) async {
+      final result = (await service.executeQueryDirectedParams(
+        connection.id,
+        'SELECT CAST(? AS INT) AS x',
+        const [DirectedParam(value: 7)],
+      ))
+          .getOrThrow();
+      reportExampleProgress('Directed input returned ${result.rowCount} rows.');
+    },
+    profile: OdbcUsageProfile.legacy,
   );
-
-  try {
-    serializeDirectedParams([
-      DirectedParam(
-        value: <int>[1, 2, 3],
-        type: SqlDataType.varBinary(),
-        direction: ParamDirection.output,
-      ),
-    ]);
-  } on Object catch (e) {
-    AppLogger.info('Binary OUT is intentionally rejected: $e');
-  }
-
-  final dsn = requireExampleDsn();
-  if (dsn == null) {
-    return;
-  }
-
-  final locator = ServiceLocator()..initialize();
-  final service = locator.syncService;
-
-  if ((await service.initialize()).isError()) {
-    AppLogger.severe('initialize failed');
-    return;
-  }
-  final connect = await service.connect(
-    dsn,
-    options: const ConnectionOptions(),
-  );
-  if (connect.isError()) {
-    AppLogger.severe('connect: ${connect.exceptionOrNull()}');
-    locator.shutdown();
-    return;
-  }
-  final connId = connect.getOrThrow().id;
-  try {
-    final r = await service.executeQueryDirectedParams(
-      connId,
-      'SELECT CAST(? AS INT) AS x',
-      const [DirectedParam(value: 7)],
-    );
-    r.fold(
-      (ok) => AppLogger.info(
-        'executeQueryDirectedParams: rowCount=${ok.rowCount} '
-        'out=${ok.outputParamValues.length}',
-      ),
-      (e) => AppLogger.severe('query: $e'),
-    );
-    AppLogger.info(
-      'For live OUT1 and MULT + OUT1 stored-procedure checks, run '
-      'test/e2e/mssql_directed_out_test.dart or '
-      'test/e2e/mssql_directed_out_multi_rset_test.dart with their opt-in env.',
-    );
-  } finally {
-    await service.disconnect(connId);
-    locator.shutdown();
-  }
 }

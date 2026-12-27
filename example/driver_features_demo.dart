@@ -1,29 +1,24 @@
-// Driver-specific SQL builders (v3.0).
-// Run: dart run example/driver_features_demo.dart
-//
-// Pure SQL generation — no database required. Demonstrates the v3.0
-// `OdbcDriverFeatures` API: UPSERT, RETURNING/OUTPUT, and per-engine
-// session initialization.
-
-import 'package:odbc_fast/odbc_fast.dart';
+// Generate static SQL for sample drivers without connecting.
 import 'package:odbc_fast/odbc_fast_native.dart';
 
+import 'common.dart';
+
 void main() {
-  AppLogger.initialize();
-
   final native = OdbcNative();
-  if (!native.init()) {
-    AppLogger.severe('odbc_init failed');
-    return;
-  }
-
-  final features = OdbcDriverFeatures(native);
-  if (!features.supportsApi) {
-    AppLogger.warning('Native lib does not expose v3.0 capability FFIs');
+  try {
+    if (!native.init()) throw StateError('Native initialization failed.');
+    final features = OdbcDriverFeatures(native);
+    if (!features.supportsApi) {
+      reportExampleProgress('Native dialect API unavailable.');
+      return;
+    }
+    _showSql(features);
+  } finally {
     native.dispose();
-    return;
   }
+}
 
+void _showSql(OdbcDriverFeatures features) {
   // Example connection strings per engine — only the Driver/server tokens
   // matter for dialect detection; no actual connect happens.
   const connectionStrings = <String, String>{
@@ -38,56 +33,33 @@ void main() {
         'Driver={SnowflakeDSIIDriver};Server=acct.snowflakecomputing.com',
   };
 
-  AppLogger.info('=== UPSERT per dialect ===');
-  for (final entry in connectionStrings.entries) {
-    final sql = features.buildUpsertSql(
-      connectionString: entry.value,
-      table: 'users',
-      columns: const ['id', 'name', 'email'],
-      conflictColumns: const ['id'],
-    );
-    AppLogger.info(
-      '${entry.key.padRight(11)} => ${sql ?? "(unsupported / no plugin)"}',
-    );
-  }
-
-  AppLogger.info('');
-  AppLogger.info('=== RETURNING / OUTPUT per dialect ===');
   const insertSql = 'INSERT INTO users (name, email) VALUES (?, ?)';
-  for (final entry in connectionStrings.entries) {
-    final sql = features.appendReturningClause(
-      connectionString: entry.value,
-      sql: insertSql,
-      verb: DmlVerb.insert,
-      columns: const ['id', 'created_at'],
-    );
-    AppLogger.info('${entry.key.padRight(11)} => ${sql ?? "(unsupported)"}');
-  }
-
-  AppLogger.info('');
-  AppLogger.info('=== Session init SQL per dialect ===');
-  const sessionOpts = SessionOptions(
+  const session = SessionOptions(
     applicationName: 'odbc_fast_demo',
     timezone: 'UTC',
     schema: 'public',
     charset: 'utf8mb4',
   );
   for (final entry in connectionStrings.entries) {
-    final stmts = features.getSessionInitSql(
+    final upsert = features.buildUpsertSql(
       connectionString: entry.value,
-      options: sessionOpts,
+      table: 'users',
+      columns: const ['id', 'name', 'email'],
+      conflictColumns: const ['id'],
     );
-    AppLogger.info('-- ${entry.key} --');
-    if (stmts == null || stmts.isEmpty) {
-      AppLogger.info('   (no specific session init)');
-    } else {
-      for (final s in stmts) {
-        AppLogger.info(
-          '   ${s.length > 110 ? "${s.substring(0, 107)}..." : s}',
-        );
-      }
-    }
+    final returning = features.appendReturningClause(
+      connectionString: entry.value,
+      sql: insertSql,
+      verb: DmlVerb.insert,
+      columns: const ['id', 'created_at'],
+    );
+    final init = features.getSessionInitSql(
+      connectionString: entry.value,
+      options: session,
+    );
+    reportExampleProgress('${entry.key}\n'
+        '  UPSERT ${upsert ?? "(unsupported)"}\n'
+        '  RETURNING ${returning ?? "(unsupported)"}\n'
+        '  Session ${init?.join("; ") ?? "(none)"}');
   }
-
-  native.dispose();
 }

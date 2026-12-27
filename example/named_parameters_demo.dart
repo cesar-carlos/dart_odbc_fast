@@ -20,6 +20,28 @@ Future<void> main() =>
       reportExampleProgress(
         'Repeated named placeholder: rows=${named.rowCount}',
       );
+      // Both :name and @name are bound client-side. Older native builds
+      // without batched parameter support return a single buffered chunk.
+      await for (final chunk in service.streamQueryNamed(
+        connection.id,
+        'SELECT CAST(:id AS INTEGER) AS id',
+        const {'id': 42},
+      )) {
+        reportExampleProgress(
+          'Named stream rows=${chunk.getOrThrow().rowCount}',
+        );
+      }
+      final missing = await service.streamQueryNamed(
+        connection.id,
+        'SELECT :missing AS x',
+        const {},
+      ).single;
+      if (missing.exceptionOrNull() is! ValidationError) {
+        missing.getOrThrow();
+        throw StateError('Expected a single validation failure.');
+      }
+      reportExampleProgress('Missing parameter rejected before execution.');
+
       final statement = (await service.prepare(
         connection.id,
         'SELECT CAST(? AS INTEGER) AS id',

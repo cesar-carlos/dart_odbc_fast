@@ -39,9 +39,10 @@ String? loadExampleDsn() {
 String? requireExampleDsn() {
   final dsn = loadExampleDsn();
   if (dsn == null || dsn.isEmpty) {
-    const message = 'ODBC_TEST_DSN (or ODBC_DSN) not set. '
-        'Create .env with ODBC_TEST_DSN=... or set environment variable. '
-        'Skipping DB-dependent example.';
+    final reason = Platform.environment[_disableDsnEnv] == '1'
+        ? 'ODBC_EXAMPLE_DISABLE_DSN=1.'
+        : 'Set ODBC_TEST_DSN or ODBC_DSN in the environment or .env.';
+    final message = '$reason Skipping DB-dependent example.';
     stderr.writeln(message);
     AppLogger.warning(message);
     return null;
@@ -61,38 +62,47 @@ Future<void> withExampleService(
   Future<void> Function(ServiceLocator, IOdbcService, String) action, {
   OdbcUsageProfile profile = OdbcUsageProfile.balanced,
 }) async {
+  await runExampleWithDsn((dsn) async {
+    final locator = ServiceLocator();
+    try {
+      locator.initialize(profile: profile);
+      final service = locator.service;
+      (await service.initialize()).getOrThrow();
+      await action(locator, service, dsn);
+    } finally {
+      try {
+        locator.shutdown();
+      } on Object catch (error, stackTrace) {
+        reportExampleError(error, 'shutdown');
+        AppLogger.fine('Shutdown failure stack: $stackTrace');
+      }
+    }
+  });
+}
+
+/// Skips unconfigured runs and reports failures at the CLI boundary.
+Future<void> runExampleWithDsn(Future<void> Function(String) action) async {
   AppLogger.initialize();
   final dsn = requireExampleDsn();
   if (dsn == null) return;
-
-  final locator = ServiceLocator();
   try {
-    locator.initialize(profile: profile);
-    final service = locator.service;
-    (await service.initialize()).getOrThrow();
-    await action(locator, service, dsn);
+    await action(dsn);
   } on Object catch (error, stackTrace) {
     reportExampleError(error, 'example');
     AppLogger.fine('Example failure stack: $stackTrace');
-  } finally {
-    try {
-      locator.shutdown();
-    } on Object catch (error, stackTrace) {
-      reportExampleError(error, 'shutdown');
-      AppLogger.fine('Shutdown failure stack: $stackTrace');
-    }
   }
 }
 
 Future<void> withExampleConnection(
   Future<void> Function(ServiceLocator, IOdbcService, Connection) action, {
   OdbcUsageProfile profile = OdbcUsageProfile.balanced,
+  ConnectionOptions? options,
 }) =>
     withExampleService(
       (locator, service, dsn) async {
         final connection = (await service.connect(
           dsn,
-          options: locator.recommendedConnectionOptions,
+          options: options ?? locator.recommendedConnectionOptions,
         ))
             .getOrThrow();
         try {
@@ -147,11 +157,24 @@ void reportExampleError(Object error, String operation) {
       ? '${failure.code.name}: ${failure.userMessage} '
           '(operation=${failure.details.operation ?? operation}, '
           'outcomeUnknown=${failure.details.outcomeUnknown})'
-      : failure is ArgumentError || failure is StateError
-          ? '$operation: $failure'
-          : 'The example could not be completed ($operation).';
+      : 'Failed during $operation (${failure.runtimeType}).';
   stderr.writeln(message);
   AppLogger.severe(message);
+}
+
+/// Reports a native cleanup failure without hiding the primary error.
+Future<void> checkNativeCleanup(
+  Future<bool> Function() action,
+  String operation,
+) async {
+  try {
+    if (!await action()) {
+      reportExampleError(StateError('Cleanup not confirmed.'), operation);
+    }
+  } on Object catch (error, stackTrace) {
+    reportExampleError(error, operation);
+    AppLogger.fine('Cleanup failure stack: $stackTrace');
+  }
 }
 
 /// Starts only [maxInFlight] tasks and drains active tasks before failing.
@@ -186,6 +209,11 @@ Future<void> runBoundedExampleTasks(
   if (failure case final error?) {
     Error.throwWithStackTrace(error, failureStack ?? StackTrace.current);
   }
+}
+
+String exampleEnvOr(String key, String fallback) {
+  final value = Platform.environment[key];
+  return value == null || value.isEmpty ? fallback : value;
 }
 
 int positiveExampleEnvInt(String key, int fallback) {

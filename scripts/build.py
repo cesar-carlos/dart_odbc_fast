@@ -174,7 +174,7 @@ def main():
         print()
         print_step("Next steps:")
         print_info("  1. Run tests: dart test")
-        print_info("  2. Run example: dart run example/main.dart")
+        print_info("  2. Run example: dart run example/quick_start_balanced_demo.dart")
         print()
 
         return 0

@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from check_indexes import collect, lookup, validate
+from check_indexes import collect, lookup, lookup_example, validate
 
 
 class IndexContracts(unittest.TestCase):
@@ -22,6 +22,24 @@ class IndexContracts(unittest.TestCase):
         self.assertIn("test/integration/cli_bundle_test.dart", result)
         self.assertNotIn("PLANO_ISSUE", result)
         self.assertFalse(list(lookup("missing-topic-512")))
+
+    def test_example_lookup_is_focused_and_case_insensitive(self):
+        for term in ["SavePoint", "rollbackToSavepoint", "savepoint_demo.dart"]:
+            with self.subTest(term=term):
+                row, = lookup_example(term)
+                self.assertTrue(row.startswith("example/savepoint_demo.dart "))
+        self.assertFalse(list(lookup_example("unknown-example-512")))
+
+    def test_example_index_rejects_duplicate_and_unlisted_programs(self):
+        path = "example/README.md"
+        body = self.texts[path]
+        row = next(line for line in body.splitlines() if "](savepoint_demo.dart)" in line)
+        for replacement, expected in [("", "missing example row"), (row + "\n" + row, "duplicate")]:
+            with self.subTest(expected=expected):
+                errors = validate(self.files, {**self.texts, path: body.replace(row, replacement)})
+                self.assertIn(expected, "\n".join(errors))
+        errors = validate(self.files | {"example/new/demo.dart"}, self.texts)
+        self.assertIn("missing example row for example/new/demo.dart", "\n".join(errors))
 
     def test_rejects_empty_guidance_even_when_globs_still_match(self):
         for name in ("error_handling", "rust_ffi", "testing"):
