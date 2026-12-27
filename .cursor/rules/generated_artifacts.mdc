@@ -4,39 +4,19 @@ globs: ["**/*.g.dart", "**/*.freezed.dart", "native/**/src/ffi/**/*.rs", "native
 alwaysApply: false
 ---
 
-# Generated Artifacts
+# Generated artifacts
 
-## Source of Truth
+Change inputs first (schema, exports, build script or binding generator).
+Regenerate, never patch output manually. Report blocked generation.
+Review ABI, layout, naming and nullability diffs.
 
-- Do not manually patch generated output. Change the source of truth and
-  regenerate; if generation is unavailable, report the blocker instead of
-  presenting handwritten output as regenerated.
-- Update the generator input, schema, Rust export, build script, or binding
-  source first; then regenerate the derived artifact.
-- Keep generated Dart bindings, cbindgen headers, exported symbols, and Rust FFI
-  signatures aligned.
-- Review generated diffs for ABI, layout, naming, and nullability changes before
-  accepting them.
-
-## Repository Checks
-
-- The engine build script generates `native/odbc_engine/include/odbc_engine.h`
-  from Rust exports and `native/odbc_engine/cbindgen.toml`.
-- `tool/ffigen.dart` generates columnar decompression Dart bindings; check the
-  affected artifact header for its generator rather than assuming one command
-  regenerates every binding.
-- Run `dart tool/check_ffi_exports.dart` after export changes and review any
-  generated header changes caused by native builds.
-
-## Suppressions
-
-- Generated files may use broader lint suppressions only when allowed by
-  `error_handling.mdc`.
-- Do not copy generated-file suppressions into handwritten code.
-
-## Build Outputs
-
-- Do not treat `build/`, `target/`, coverage output, temporary generated files,
-  or ad-hoc binaries as source files.
-- Do not commit regenerated build outputs unless the repository intentionally
-  tracks that artifact.
+- The engine build script uses Rust exports and
+  `native/odbc_engine/cbindgen.toml` to produce
+  `native/odbc_engine/include/odbc_engine.h`. Review header changes after builds.
+- Check each artifact header for its generator. `tool/ffigen.dart` covers
+  columnar decompression bindings.
+- Align Rust signatures, symbols, headers and Dart bindings. After export
+  changes run `dart tool/check_ffi_exports.dart`.
+- Apply `error_handling.mdc`. Never copy generated suppressions to handwritten code.
+  Exclude `build/`, `target/`, coverage, temporary files and ad hoc binaries
+  from source. Commit only intentionally tracked generated artifacts.

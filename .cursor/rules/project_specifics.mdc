@@ -4,38 +4,18 @@ globs: ["lib/**/*.dart", "hook/**/*.dart", "pubspec.yaml", "analysis_options.yam
 alwaysApply: false
 ---
 
-# odbc_fast - Project Specifics
+# odbc_fast contracts
 
-For consumers, `lib/odbc_fast.dart` exports the main API and
-`lib/odbc_fast_native.dart` exposes the opt-in infrastructure surface.
-
-## Package contracts
-
-- Deliberately review public exports, keep names stable and prefer additive
-  changes. Expose only intended consumer types. Protect both barrels with
-  focused export tests.
-- Follow `clean_architecture.mdc`. Application services own `IOdbcService`.
-  Infrastructure owns protocol parsing, workers, native wrappers and
-  repository implementations. `core/di` wires implementations.
-- Preserve `result_dart` contracts and typed `OdbcError` variants. Translate
-  thrown exceptions at the boundary per `error_handling.mdc`. Use the package
-  logger and keep driver diagnostics separate from user-facing messages.
+- Keep `lib/odbc_fast.dart` public and `lib/odbc_fast_native.dart` opt-in.
+  Review exports deliberately. Expose only intended consumer types, prefer
+  additive changes, preserve names and test both barrels.
+- Apply `clean_architecture.mdc`. Application owns `IOdbcService`.
+  Preserve `result_dart`, typed `OdbcError` and package logging.
+  Translate exceptions at boundaries per `error_handling.mdc`.
 - Normalize platform and driver quirks into stable Dart models at the native
-  boundary. Preserve ABI compatibility when Dart and Rust evolve together.
-
-## Validation
-
-- Add regression tests for wire formats, multi-result parsing, transaction
-  helpers and driver capability changes. For FFI or asset changes, test
-  alignment across layers. Follow `testing.mdc` for confirmed bugs.
-- Use centralized environment helpers and explicit prerequisites for live
-  tests per `sql_odbc_safety.mdc`.
-
-## Tooling Baseline
-
-- Respect the existing analyzer baseline from `very_good_analysis` plus the
-  project overrides in `analysis_options.yaml`.
-- Use `dart analyze` as the primary Dart analyzer command.
-- Follow `generated_artifacts.mdc` for generator inputs and regeneration.
-- Keep manifest release history in changelogs or docs instead of expanding
-  `pubspec.yaml` or `Cargo.toml` with long historical notes.
+  boundary. Preserve ABI and test cross-layer FFI and asset alignment.
+- Regression-test wire, multi-result, transaction helper and driver capability
+  changes. Use shared live environment helpers per `sql_odbc_safety.mdc`.
+- Run `dart analyze` with `very_good_analysis` and `analysis_options.yaml`
+  overrides. Follow `generated_artifacts.mdc` for regeneration.
+  Keep release history in changelogs or docs outside manifests.

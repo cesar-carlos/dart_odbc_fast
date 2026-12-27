@@ -4,26 +4,18 @@ globs: ["benchmarks/**/*.dart", "native/**/benches/**/*.rs", "test/performance/*
 alwaysApply: false
 ---
 
-# Performance Evidence
+# Performance evidence
 
-- Every claimed performance improvement requires correctness tests and a
-  reproducible before/after benchmark of the affected path. Keep the benchmark
-  in the repository so the comparison can be repeated.
-- Compare an identified baseline and candidate with identical benchmark code,
-  inputs, build profile, features, toolchain, and environment. Measure optimized
-  builds; disclose any unavoidable differences that limit comparability.
-- Exercise representative valid inputs, including small and large workloads
-  and relevant variants such as compression. Check affected neighboring paths
-  and previously optimized cases for regressions, not only the best case.
-- Validate outputs outside timed sections and prevent unused work from being
-  optimized away. Use warm-up and repeated samples; do not run competing
-  benchmarks concurrently on the same machine.
-- Report the metric and units, baseline and candidate values, relative change,
-  sample count, variability or confidence interval, and reproduction commands.
-  Do not claim a gain from a single timing or a difference within measurement
-  noise; mark inconclusive measurements as inconclusive.
-- Investigate measured regressions and resolve them or disclose the trade-off
-  before declaring the improvement complete. Benchmarks do not replace tests,
-  and correctness tests alone do not prove speed or memory improvements.
-- Keep timing-sensitive measurements separate from deterministic correctness
-  tests; use the repository's performance guards where appropriate.
+- Require correctness tests and a reproducible before/after benchmark
+  for each claimed gain. Keep the benchmark in the repo and timing out of
+  correctness tests. Use existing performance guards where applicable.
+- Identify both revisions. Match benchmark code, inputs, optimized build
+  profile, features, toolchain and environment. Disclose unavoidable differences.
+- Include small, large and representative variants such as compression.
+  Check neighboring and previously optimized paths for regressions.
+- Validate results outside timing. Prevent dead-code elimination. Warm up,
+  repeat samples and isolate runs from competing benchmarks.
+- Report units, baseline, candidate, relative change, sample count, spread
+  or confidence interval and reproduction commands. Single timings or
+  changes within noise are inconclusive. Investigate regressions and fix
+  or disclose trade-offs before completion.

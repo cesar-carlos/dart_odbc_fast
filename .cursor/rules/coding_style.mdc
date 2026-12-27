@@ -4,98 +4,44 @@ globs: ["**/*.dart"]
 alwaysApply: false
 ---
 
-# Dart Coding Style
+# Dart style
 
-## Types and Readability
+## Types and naming
 
-- Use explicit types for public APIs and non-obvious locals.
-- Avoid `dynamic` in application code; prefer concrete typed structures.
-- Prefer `final` for values assigned once.
-- Use `var` only when the right-hand side makes the type obvious and readability
-  improves.
-- Prefer small functions and early returns over deep nesting.
+- Type public APIs and unclear locals explicitly. Avoid `dynamic` in app code.
+  Prefer `final` for single assignments and `var` only for obvious types
+  when clearer.
+- Use `UpperCamelCase` for types, enums, typedefs and extensions,
+  `lowerCamelCase` for variables, members, parameters, constants and enum
+  values, `lowercase_with_underscores` for files and directories.
+- Name actions with verbs and booleans with `is/has/can/should/needs`.
+  Reserve leading underscores for library privacy. Replace vague words
+  like helper, manager, data or process with the actual role.
 
-## Naming
+## File and function structure
 
-- Use `UpperCamelCase` for types, enums, typedefs, and extensions.
-- Use `lowerCamelCase` for variables, methods, parameters, constants, and enum
-  values.
-- Use `lowercase_with_underscores` for files and directories.
-- Use verb-based names for actions and `is/has/can/should/needs` prefixes for
-  booleans.
-- Use leading underscores only for private library members.
-- Avoid vague names such as `helper`, `manager`, `data`, and `process` when a
-  more specific name exists.
+- Sort each import group alphabetically in order of `dart:`, `package:`,
+  relative. Exports follow imports. Keep `library` for docs or annotations.
+  Use `show` only for clarity.
+- Prefer early returns, simple expression bodies and named local functions
+  for named closures. Name optional or ambiguous parameters. Use `required`
+  for mandatory named inputs. Preserve public signatures.
+- Prefer exact tear-offs. Use lambdas when adapting arguments.
 
-## Imports and File Shape
+## Expressions
 
-- Order imports as `dart:`, then `package:`, then relative imports.
-- Sort imports alphabetically within each group.
-- Place `export` directives after imports.
-- Use a `library` directive when library documentation or annotations require it;
-  do not remove it solely as a style cleanup.
-- Use `show` only when it materially improves clarity.
+- Prefer interpolation and `StringBuffer` for large incremental strings.
+- Avoid raw collections. Specify literal types when unclear (`<T>[]`,
+  `<K, V>{}`, `<T>{}`). Use `isEmpty`/`isNotEmpty` and `whereType<T>()`.
+- Use collection APIs, `if`, `for`, spreads, null-aware spreads, patterns,
+  records and exhaustive `switch` when clearer. Model fixed variants carrying
+  data with sealed classes. Respect the package SDK floor. Dot shorthand
+  requires Dart 3.10+, obvious context type and better readability.
 
-## Functions and Parameters
+## Runtime and tooling
 
-- Keep functions small and single-purpose.
-- Use arrow syntax only for simple single-expression members.
-- Use named parameters for optional or readability-sensitive inputs.
-- Prefer required named parameters for mandatory values with unclear position.
-- Prefer local named functions over assigning a lambda to a variable when the
-  closure deserves a name.
-
-## Strings and Collections
-
-- Prefer string interpolation over concatenation.
-- Prefer typed collection literals such as `<T>[]`, `<K, V>{}`, and `<T>{}`
-  when inference does not make element types clear.
-- Avoid raw `List`, `Map`, and `Set` in application code.
-- Prefer `isEmpty` and `isNotEmpty` over comparing `.length`.
-- Prefer declarative collection APIs when they improve clarity.
-- Use `whereType<T>()` when filtering mixed collections by type.
-- Use collection `if`, `for`, spread, and null-aware spread when they simplify
-  the flow instead of hiding it.
-- Use `StringBuffer` when building larger strings incrementally.
-
-## Modern Dart
-
-- Use pattern matching, records, and exhaustive `switch` constructs when they
-  simplify the code.
-- Use sealed classes when the domain has a fixed set of variants carrying
-  meaningful data.
-- Prefer tear-offs when the target signature matches exactly.
-- Keep lambdas when adapting arguments makes intent clearer.
-- Do not use dot shorthand syntax until the package SDK lower bound supports
-  Dart 3.10 or newer.
-- Once supported, use dot shorthands only when the context type is obvious and
-  the shorter form improves readability.
-- Use modern features only when they improve clarity for the current SDK
-  constraint and team readability.
-
-## Async and Logging
-
-- Keep async error boundaries explicit instead of spreading `try/catch`
-  everywhere.
-- Translate failures only at meaningful boundaries and preserve context as
-  defined in `error_handling.mdc`.
-- Do not use `print` in library/runtime code; use the project's logging
-  abstraction or structured logging instead.
-
-## Formatting and Tooling
-
-- Format touched code with `dart format`.
-- Preview automated fixes with `dart fix --dry-run`; apply only fixes relevant
-  to the task and inspect the resulting diff.
-- Run `dart analyze` after meaningful changes, or the project-equivalent
-  analyzer command when needed.
-- Respect the project's configured lint baseline instead of introducing a second
-  competing style policy.
-- Trust the formatter for line wrapping and trailing commas.
-
-## Related Rules
-
-- Use `null_safety.mdc` for nullable contracts and force-unwrap guidance.
-- Use `error_handling.mdc` for exceptions, catches, and suppression policy.
-- Use `project_specifics.mdc` for `Result<T>`, public package API, and FFI
-  conventions specific to `odbc_fast`.
+- Translate async failures only at explicit boundaries per `error_handling.mdc`.
+  Use structured or project logging. No runtime or library `print`.
+- Follow project lints. Let `dart format` handle wrapping and trailing commas
+  on touched code. Preview `dart fix --dry-run`, apply relevant fixes only
+  and inspect the diff. Run `dart analyze` or equivalent after meaningful edits.

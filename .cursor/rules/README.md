@@ -28,9 +28,26 @@ compares complete FFI argument counts with Rust declarations and checks that
 the SQL Server suites in CI appear in the testing guide. It skips abbreviated
 signatures. Use the ABI tests for types, layout and behavior.
 
-Edit skill bodies under `.agents/skills/`. Cursor and Claude preserve their
-discovery metadata and delegate to the matching shared skill. Keep the
-relative references in that directory. Load only the selected skill.
+Edit skills under `.agents/skills/`. Cursor and Claude keep the same name and
+description, including multiline conditions. Keep model and date only in
+the original. Retain Claude's `user-invocable: false`. Use one line to
+delegate to the shared skill and resolve resources there.
+
+## Measuring context
+
+For rule edits run [the token benchmark](../../benchmarks/agent_context.py)
+from the root with Python and optional `tiktoken==0.14.0`. Compare against
+the commit before editing. To repeat the original 47-task comparison run
+
+```sh
+python benchmarks/agent_context.py 561e3e7 --common-with f382442
+```
+
+This holds rule selection, sources, focused checks and guide rows fixed.
+It counts each selected file once. Agents may read fewer sections or
+add behavior-specific rules. These counts exclude conversation overhead.
+
+## Review
 
 When changing rules, check frontmatter, paths, ownership, references and
 coverage for affected files. Review the diff and run `git diff --check`.

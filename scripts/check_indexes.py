@@ -44,7 +44,7 @@ def collect():
 
 def anchors(body):
     result = set()
-    for title in re.findall(r"^#{1,6}\s+(.+)$", body, re.M):
+    for title in re.findall(r"^#{1,6}\s+(.+)$", body, re.MULTILINE):
         slug = re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-")
         candidate, i = slug, 0
         while candidate in result:
@@ -60,7 +60,7 @@ def target(source, link):
 
 def check_links(files, texts, errors):
     docs = {p: re.sub(r"^```.*?^```[ \t]*$", lambda m: "\n" * m[0].count("\n"),
-                      body, flags=re.M | re.S)
+                      body, flags=re.MULTILINE | re.DOTALL)
             for p, body in texts.items()
             if p.endswith((".md", ".mdc")) and "/skills/" not in p}
     headings = {p: anchors(body) for p, body in docs.items()}
@@ -181,13 +181,15 @@ def check_rules(files, texts, errors):
         errors.append(f"{RULES}{name}: rule and selection table disagree")
     for name in rules:
         path = RULES + name
-        front = re.match(r"---\n(.*?)\n---\n", texts[path], re.S)
+        front = re.match(r"---\n(.*?)\n---\n", texts[path], re.DOTALL)
         metadata = front[1] if front else ""
-        scope = re.findall(r"^alwaysApply: (true|false)$", metadata, re.M)
+        if front and not re.search(r"^[^#\s]", texts[path][front.end():], re.MULTILINE):
+            errors.append(f"{path}: missing rule instructions")
+        scope = re.findall(r"^alwaysApply: (true|false)$", metadata, re.MULTILINE)
         if scope != [str(name in GLOBALS).lower()]:
             errors.append(f"{path}: invalid alwaysApply")
         try:
-            values = re.findall(r"^globs: (.+)$", metadata, re.M)
+            values = re.findall(r"^globs: (.+)$", metadata, re.MULTILINE)
             if len(values) != 1:
                 raise ValueError
             globs = json.loads(values[0])
@@ -211,18 +213,27 @@ def check_skills(files, texts, errors):
     for name in sorted(names):
         shared = f".agents/skills/{name}/SKILL.md"
         canonical = texts.get(shared, "").partition("\n---\n")[0]
+        # Only the original records model and modification date. Preserve
+        # multiline descriptions and all other fields verbatim in both tools.
+        discovery = re.sub(r"\nmetadata:\n  model: [^\n]+\n  last_modified: [^\n]+(?=\n|$)",
+                           "", canonical)
         for tool in [".agents", ".cursor", ".claude"]:
             path = f"{tool}/skills/{name}/SKILL.md"
             header, _, body = texts.get(path, "").partition("\n---\n")
             if f"name: {name}" not in header.splitlines() or not body.strip():
                 errors.append(f"{path}: missing skill or invalid entry point")
                 continue
-            if header.replace("\nuser-invocable: false", "") != canonical:
+            expected = canonical if path == shared else discovery
+            if tool == ".claude":
+                expected += "\nuser-invocable: false"
+            if header != expected or not re.search(r"^description: \S", header, re.MULTILINE):
                 errors.append(f"{path}: discovery metadata differs from {shared}")
             targets = [target(path, url.split("#")[0]) for url in LINK.findall(body)
                        if ":" not in url and not url.startswith("#")]
             if path != shared and targets != [shared]:
                 errors.append(f"{path}: expected a single link to {shared}")
+            if path != shared and len(body.strip().splitlines()) != 1:
+                errors.append(f"{path}: keep instructions in {shared}, use one line here")
             for dest in targets:
                 if dest not in files:
                     errors.append(f"{path}: missing skill resource {dest}")
@@ -234,7 +245,7 @@ def check_workflows(texts, errors):
                           (CI, "python3 scripts/check_indexes.py"),
                           (CI, "python3 scripts/test_check_indexes.py"),
                           (RELEASE, "python3 scripts/check_indexes.py")]:
-        if not re.search(r"^[ \t]+run: +" + re.escape(command) + r"[ \t]*$", texts.get(path, ""), re.M):
+        if not re.search(r"^[ \t]+run: +" + re.escape(command) + r"[ \t]*$", texts.get(path, ""), re.MULTILINE):
             errors.append(f"{path}: missing active step: {command}")
 
     # SQL Server suites are executable examples in the testing guide.
@@ -251,7 +262,7 @@ def check_ffi(texts, errors):
     rust = re.sub(r'extern "C" fn\([^()]*\)', "callback", rust)
     signatures = dict(re.findall(r'pub (?:unsafe )?extern "C" fn (\w+)\(([^()]*)\)', rust))
     for path, prefix in [("doc/API_SURFACE.md", r"^\| "), ("native/doc/ffi_api.md", r"^### ")]:
-        for name, args in re.findall(prefix + r"`((?:odbc|otel)_\w+)\(([^()]*)\)", texts[path], re.M):
+        for name, args in re.findall(prefix + r"`((?:odbc|otel)_\w+)\(([^()]*)\)", texts[path], re.MULTILINE):
             if name not in signatures:
                 errors.append(f"{path}: no Rust declaration for {name}")
                 continue

@@ -4,44 +4,34 @@ globs: ["**/*"]
 alwaysApply: true
 ---
 
-# Errors and diagnostics
+# Errors
 
-- Return typed recoverable failures. Propagate actionable context, original
-  causes and stacks. Never swallow errors. Classify failures by stable typed
-  codes, never by message text.
-- Dart uses typed catches and `rethrow`. Throw only `Exception` or `Error`
-  subtypes. Never use empty catches. Catch `Error` or unexpected `Object` only
-  at hard boundaries. Guard service/repository `Result` and `Stream<Result>`
-  centrally, including injected implementations.
-- Rust uses `Result<T, E>`, `?` and meaningful boundary errors with source
-  chains. Avoid runtime/library `unwrap()` and `expect()`.
-- Capture native/worker diagnostics at the failed call. Present
-  `OdbcError.userMessage` and keep driver text in diagnostics. Exclude SQL,
-  parameters, credentials and connection strings from new context.
-- Preserve the primary failure through cleanup. Streams report one terminal
-  failure after cleanup. Isolate telemetry callbacks and surface unawaited
-  export failures through diagnostics without changing operation results.
-- Reconnection never implies replay. Require explicit replay options. Block
-  both during local/XA transactions. For completion, timeouts, worker or
-  resource lifecycles apply `execution_lifecycle.mdc`.
+- Never swallow failures. Preserve context, causes and stacks. Return typed
+  recoverable failures. Classify by stable codes, never messages.
+- In Dart throw only `Exception` or `Error` subtypes. Use typed catches and
+  `rethrow`. No empty catches. Catch `Error` or unexpected `Object` only at
+  hard boundaries.
+  Centrally guard service/repository `Result` and `Stream<Result>`, including
+  injected implementations.
+- In Rust use `Result<T, E>`, `?` and boundary errors with source chains.
+  Avoid runtime `unwrap()` and `expect()`.
+- Capture worker/native diagnostics at failure. Show `OdbcError.userMessage`.
+  Keep driver text diagnostic only. Exclude SQL, parameters, credentials
+  and connection strings from added context.
+- Preserve primary failures during cleanup. Streams fail once after cleanup.
+  Isolate telemetry callbacks. Report unawaited export failures diagnostically
+  without changing results.
+- Reconnect never implies replay. Require explicit replay options. Block
+  both during local/XA transactions.
 
 ## Suppression allowlist
 
-Only these cases are allowed:
+Minimize scope, explain beside the suppression and remove promptly.
+No blanket Rust `#[allow(...)]`. Allow only these cases.
 
-1. Generated files such as `*.g.dart`, `*.freezed.dart`, or committed generated
-   native bindings.
-2. Negative-path tests under `test/**`, `native/**/tests/**`, or Rust
-   `#[cfg(test)]` modules that intentionally exercise a diagnostic. Scope the
-   suppression to that test; a test location alone is not an exemption.
-3. Temporary third-party or tooling false positives when all of the following
-   exist:
-   - linked issue or ticket ID
-   - short reason
-   - target removal date or version
-
-Anything else is forbidden.
-
-Use the smallest possible scope. Record the reason beside the suppression
-and remove it promptly. File-wide ignores are limited to allowlisted generated
-files. Avoid blanket Rust `#[allow(...)]`.
+1. Generated code (`*.g.dart`, `*.freezed.dart`, tracked generated bindings).
+   Only generated files qualify for file-wide ignores.
+2. A specific negative test intentionally triggering the diagnostic under
+   `test/**`, `native/**/tests/**` or `#[cfg(test)]`.
+3. Temporary tooling or third-party false positives with linked issue or
+   ticket ID, reason and removal date or version.

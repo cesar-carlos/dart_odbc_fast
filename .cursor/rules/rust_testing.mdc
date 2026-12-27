@@ -4,42 +4,30 @@ globs: ["native/**/*.rs", "native/**/Cargo.toml", "native/**/Cargo.lock"]
 alwaysApply: false
 ---
 
-# Rust Native Tooling and Tests
+# Native tests
 
-Use `testing.mdc` for review, improvement and regression evidence. For
-benchmark methodology use `performance.mdc`.
+Run from `native/` or specify the workspace manifest. Format touched Rust,
+then match CI.
 
-## Tooling
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
 
-- Run Cargo commands from `native/`, or pass the workspace manifest.
-- Format touched Rust code, then verify with `cargo fmt --all -- --check`.
-- Match CI: `cargo clippy --workspace --all-targets -- -D warnings`.
-- Test relevant optional features explicitly; `--all-features` does not replace
-  default or `--no-default-features` coverage. Respect platform requirements
-  and `required-features` on test targets.
-- Keep Loom runs isolated to `loom_models`, following `.github/workflows/ci.yml`;
-  do not apply its `--cfg loom` flag to the engine or the whole workspace.
-- Run the narrowest relevant `cargo test` command first, then broaden coverage
-  for cross-module, feature, ABI, or FFI changes.
-- Follow `rust_cargo.mdc` for dependency and feature-gate policy.
+Start with focused `cargo test`. Expand across affected modules, features,
+ABI and FFI. Exercise relevant features explicitly alongside defaults and
+`--no-default-features`. Respect platforms and `required-features`.
+`--all-features` alone is insufficient. Restrict `--cfg loom` to `loom_models`
+as in `.github/workflows/ci.yml`. Never apply it to the engine or workspace.
 
-## Test Matrix
+## Coverage
 
-- Unit: pure Rust rules, protocol encoding/decoding, validation, dialect
-  selection, and typed errors.
-- Integration: native resource lifecycles, connection behavior, worker plumbing,
-  feature-gated code, and driver abstractions.
-- ABI/FFI: exported symbols, layouts, panic boundaries, handle lifecycles,
-  allocation/release pairs, and Dart-facing contracts.
-- Regression: confirmed native bugs. Follow `testing.mdc`. Cover malformed
-  payloads, concurrency races, protocol compatibility, and driver-specific
-  behavior.
-- Live E2E: real database or driver behavior with explicit environment gates.
+- Unit tests cover pure logic, codecs, validation, dialects and typed errors.
+- Integration tests cover resources, connections, workers, features and drivers.
+- ABI tests cover exports, layout, panic containment, handles, allocation and
+  release pairs, and Dart contracts.
+- Regression tests cover malformed inputs, races, protocol compatibility and
+  driver quirks per `testing.mdc`. Gate live E2E on explicit prerequisites.
 
-## Test Quality
-
-- Prefer deterministic tests that do not depend on execution order.
-- Use `expect` messages in tests to describe the violated invariant or missing
-  prerequisite.
-- Follow `error_handling.mdc` for runtime `unwrap` and `expect` policy; tests
-  may use them for setup and assertions when the failure message is useful.
+Keep tests independent of order. In test setup and assertions, `unwrap` or
+`expect` requires useful failure messages describing invariants or prerequisites.

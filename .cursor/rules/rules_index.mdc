@@ -6,35 +6,31 @@ alwaysApply: true
 
 # odbc_fast
 
-Dart package with a Rust engine. Stay on the current branch. Creating or
-switching branches, committing, pushing and creating documentation files
-require an explicit request.
+Stay on this branch. Creating or switching branches, committing, pushing
+or creating documentation files requires an explicit request.
 
-## Global
-
-Apply [`general_rules.mdc`](general_rules.mdc) and [`error_handling.mdc`](error_handling.mdc) once.
-Skip files already in context. For implementation paths use
-[the task index](../../doc/Features/README.md). Search long references by
-symbol or heading. History, benchmarks, inventories and plans are on demand.
+Apply `general_rules.mdc` and `error_handling.mdc` once. Use the
+[task index](../../doc/Features/README.md). Search by symbol or heading.
+Open history, plans, inventories and benchmarks only as needed.
 
 ## Select by change
 
-Use behavior to select rules even outside automatic globs. Read matching
-sections only, relative to `.cursor/rules/`.
+Combine relevant sections below by behavior, even outside globs. Skip
+anything already loaded. Paths are relative to `.cursor/rules/`.
 
-| Scope | Rule owner |
+| Scope | Rules |
 | --- | --- |
-| Any Dart, including tests, tools, examples and hooks | `coding_style.mdc`, `null_safety.mdc` |
+| All Dart | `coding_style.mdc`, `null_safety.mdc` |
 | Dart library | `clean_architecture.mdc`, `project_specifics.mdc` |
-| Public API, package config, native assets or release | `project_specifics.mdc` |
+| Public API, package config, native assets, release | `project_specifics.mdc` |
 | Rust | `rust_style.mdc`, `rust_testing.mdc` |
-| Cargo, dependencies or feature gates | `rust_cargo.mdc`, `rust_testing.mdc` |
-| Rust unsafe, FFI, ABI, handles or foreign buffers | `rust_ffi.mdc` |
-| ABI, bindings, headers, exports or build outputs | `generated_artifacts.mdc` |
-| SQL, execution, drivers, dialects, transactions, wire or live tests | `sql_odbc_safety.mdc` |
-| Completion, timeout, XA, replay, workers or resource recovery | `execution_lifecycle.mdc` |
-| Tests, reviews, fixes or improvements in any layer | `testing.mdc` plus rules for the behavior under test |
-| Benchmarks, speed or memory claims | `performance.mdc` |
-| Index, rules or skill maintenance | [README.md](README.md) |
+| Cargo, dependencies, features | `rust_cargo.mdc`, `rust_testing.mdc` |
+| Rust unsafe, FFI, ABI, handles, foreign buffers | `rust_ffi.mdc` |
+| ABI, bindings, headers, exports, build outputs | `generated_artifacts.mdc` |
+| SQL, execution, drivers, dialects, transactions, wire, live tests | `sql_odbc_safety.mdc` |
+| Completion, timeout, XA, replay, worker or resource lifecycle and recovery | `execution_lifecycle.mdc` |
+| Tests, reviews, fixes, improvements | `testing.mdc` plus behavior rules |
+| Benchmarks, speed, memory claims | `performance.mdc` |
+| Rules, indexes, skills | [README.md](README.md) |
 
-Every confirmed bug requires a regression test in the fix.
+Every confirmed bug fix must include a regression test.

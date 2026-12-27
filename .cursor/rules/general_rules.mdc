@@ -4,20 +4,15 @@ globs: ["**/*"]
 alwaysApply: true
 ---
 
-# General engineering
+# Engineering
 
-- Inspect the working tree first. Preserve unrelated work. Keep changes
-  focused, separate cleanup from behavior changes and characterize risky
-  behavior before refactoring.
-- Use concise English names, explicit contracts, strong types and named
-  constants for unclear values. Prefer composition, shallow control flow and
-  small units with one responsibility. Separate validation, transformation,
-  I/O and business decisions where they compete.
-- Reuse logic with the same contract and reason to change. Avoid speculative
-  abstractions. Remove dead code and stale comments in the affected scope.
-- Explain intent, constraints and trade-offs in English. Keep affected
-  comments and existing documentation accurate. Follow `rules_index.mdc`
-  for new documents and Git operations.
-- Use `testing.mdc` for validation and review evidence. Run the relevant
-  analyzer and tests after structural changes. Review the diff and report
-  scope, checks, failures and validation gaps.
+- Inspect the working tree. Preserve unrelated edits. Separate cleanup from
+  behavior changes. Characterize risky behavior before refactoring.
+- Use clear English names, explicit contracts, strong types and named constants.
+  Compose small, single-purpose units with shallow control flow. Separate
+  validation, transformation, I/O and business logic where they compete.
+- Share code only for the same contract and reason to change. Avoid speculative
+  abstractions. Remove obsolete code and comments in scope.
+- Explain intent, constraints and trade-offs in English. Keep docs current.
+  After structural changes run relevant analysis and tests. Review the diff
+  and report evidence and gaps per `testing.mdc`.

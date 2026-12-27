@@ -5,5 +5,4 @@ description: >-
 user-invocable: false
 ---
 
-Read and follow the [shared skill](../../../.agents/skills/dart-build-cli-app/SKILL.md).
-Resolve its examples and references relative to the shared skill directory.
+Follow [instructions](../../../.agents/skills/dart-build-cli-app/SKILL.md). Resolve resources there.

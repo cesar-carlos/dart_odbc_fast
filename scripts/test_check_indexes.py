@@ -23,6 +23,14 @@ class IndexContracts(unittest.TestCase):
         self.assertNotIn("PLANO_ISSUE", result)
         self.assertFalse(list(lookup("missing-topic-512")))
 
+    def test_rejects_empty_guidance_even_when_globs_still_match(self):
+        for name in ("error_handling", "rust_ffi", "testing"):
+            path = f".cursor/rules/{name}.mdc"
+            header = self.texts[path].split("\n---\n", 1)[0]
+            texts = {**self.texts, path: header + "\n---\n\n# Heading only\n"}
+            with self.subTest(path=path):
+                self.assertIn(f"{path}: missing rule instructions", validate(self.files, texts))
+
     def test_detects_invalid_references(self):
         guide = "doc/Features/maintenance.md"
         index = ".cursor/rules/rules_index.mdc"
@@ -49,6 +57,12 @@ class IndexContracts(unittest.TestCase):
             ("doc/TESTING.md", "test/e2e/mssql_native_types_test.dart", "", "missing SQL Server"),
             (".claude/skills/dart-build-cli-app/SKILL.md", "description: ", "title: ",
              "discovery metadata"),
+            (".claude/skills/dart-add-unit-test/SKILL.md", "user-invocable: false",
+             "user-invocable: true", "discovery metadata"),
+            (".cursor/skills/dart-use-pattern-matching/SKILL.md", "sealed classes",
+             "other classes", "discovery metadata"),
+            (".cursor/skills/dart-add-unit-test/SKILL.md", "Resolve resources there.",
+             "Resolve resources there.\nCopied instructions.", "keep instructions"),
             ("doc/API_SURFACE.md", "odbc_get_version(buffer, buffer_len, out_written)",
              "odbc_get_version(buffer, buffer_len)", "odbc_get_version"),
         ]
@@ -59,14 +73,13 @@ class IndexContracts(unittest.TestCase):
                 self.assertIn(expected, "\n".join(validate(self.files, texts)))
 
     def test_ignores_generated_docs_but_reads_agent_entry_points(self):
-        with TemporaryDirectory() as tmp:
-            with patch("check_indexes.ROOT", Path(tmp)):
-                for folder in ["doc/api", "native/target", ".tmp", ".dart_tool", "build", ".claude"]:
-                    directory = Path(tmp) / folder
-                    directory.mkdir(parents=True)
-                    (directory / "guide.md").write_text("[missing](missing.md)", encoding="utf-8")
-                files, _ = collect()
-                self.assertEqual({".claude/guide.md"}, files)
+        with TemporaryDirectory() as tmp, patch("check_indexes.ROOT", Path(tmp)):
+            for folder in ["doc/api", "native/target", ".tmp", ".dart_tool", "build", ".claude"]:
+                directory = Path(tmp) / folder
+                directory.mkdir(parents=True)
+                (directory / "guide.md").write_text("[missing](missing.md)", encoding="utf-8")
+            files, _ = collect()
+            self.assertEqual({".claude/guide.md"}, files)
 
     def test_detects_orphans_and_disconnected_cycles(self):
         for path in ["doc/Features/orphan.md", "doc/Features/topic/orphan.md",

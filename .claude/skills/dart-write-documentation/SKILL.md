@@ -4,5 +4,4 @@ description: "Rules and formatting guidelines for writing Dart /// API documenta
 user-invocable: false
 ---
 
-Read and follow the [shared skill](../../../.agents/skills/dart-write-documentation/SKILL.md).
-Resolve its examples and references relative to the shared skill directory.
+Follow [instructions](../../../.agents/skills/dart-write-documentation/SKILL.md). Resolve resources there.

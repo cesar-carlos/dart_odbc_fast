@@ -4,5 +4,4 @@ description: "How to inject external code examples into Dartdoc using the {@exam
 user-invocable: false
 ---
 
-Read and follow the [shared skill](../../../.agents/skills/dart-use-doc-examples/SKILL.md).
-Resolve its examples and references relative to the shared skill directory.
+Follow [instructions](../../../.agents/skills/dart-use-doc-examples/SKILL.md). Resolve resources there.

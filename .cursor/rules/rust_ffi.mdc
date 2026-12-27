@@ -4,84 +4,43 @@ globs: ["native/**/src/ffi/**/*.rs", "native/**/src/handles/*.rs", "native/**/sr
 alwaysApply: false
 ---
 
-# Rust FFI and Unsafe Boundaries
+# Rust FFI and unsafe code
 
-## Scope
+## Safety
 
-This file owns Rust-side `unsafe`, ABI, and FFI boundary rules. Keep general
-Rust style in `rust_style.mdc` and cross-language error policy in
-`error_handling.mdc`.
+- Prefer safe Rust. Isolate minimal `unsafe` blocks with nearby `SAFETY:`
+  comments explaining invariants. Document every `unsafe fn` caller obligation
+  under `# Safety`. Safe wrappers must enforce all required invariants.
+- Distrust Dart, C, drivers, environment and loaded libraries. Check pointers,
+  nullability, alignment, byte arithmetic, lengths and bounds before creating
+  references, slices or strings. Handle null with zero length separately.
+  Even empty slices require aligned non-null pointers.
+- Document caller obligations for allocation validity, lifetime and aliasing.
+  Pointer checks cannot prove these. Enforce owned handle lifetimes internally.
+  Never widen lifetimes or alias guarantees. Retain foreign pointers beyond
+  contract only with ownership transfer and defined release.
+- Keep exports thin. Validate, call safe logic and convert results to ABI
+  status. Contain panics at non-unwinding boundaries and translate failures
+  to explicit codes or stored structured errors.
 
-## Unsafe Code
+## ABI changes
 
-- Prefer safe Rust by default; isolate `unsafe` into the smallest practical
-  block or helper.
-- Every `unsafe` block must have a nearby `SAFETY:` comment explaining the
-  invariants that make it sound.
-- Every `unsafe fn` must document its caller obligations in a `# Safety`
-  section.
-- Do not hide unsoundness behind a safe API. A safe wrapper must validate all
-  invariants required by the unsafe operation it contains.
-- Avoid widening lifetimes or aliasing guarantees beyond what the foreign API or
-  owner can actually provide.
+- Use ABI-stable primitives, pointers, explicit lengths and `#[repr(C)]`
+  structs. Validate untrusted integer tags before enum conversion.
+  `repr(C)` cannot make invalid discriminants safe. Exclude Rust layouts
+  such as `String`, `Vec<T>`, `Result`, trait objects and native Rust enums.
+- Version ABI and wire changes. Keep supported decoders and delegate legacy
+  exports when needed. Require explicit approval for breaks and document
+  them in the changelog or native docs.
+- Update Rust exports, `.def`, cbindgen headers and Dart bindings together.
+  Test ABI, symbols, layout, wire compatibility and Dart/native alignment.
 
-## FFI Entry Points
+## Ownership and concurrency
 
-- Validate checkable pointer properties, lengths, alignment, and nullability
-  before constructing references, slices, or strings. Null/alignment checks
-  cannot prove allocation validity, lifetime, or aliasing; document those caller
-  obligations and enforce owned-handle lifetimes internally.
-- Handle null plus zero length explicitly: Rust references and slices require
-  non-null aligned pointers even when empty. Check byte-length arithmetic and
-  bounds before constructing slices.
-- Treat all data from Dart, C ABI callers, ODBC drivers, environment variables,
-  and dynamically loaded libraries as untrusted.
-- Ensure panics never cross non-unwinding FFI boundaries. Catch and translate
-  boundary failures to explicit error codes or stored structured errors.
-- Keep FFI entry points thin: validate inputs, call safe internal code, convert
-  outputs, and return ABI-safe status.
-- Do not store foreign pointers beyond the documented lifetime unless ownership
-  has been transferred and release is defined.
-
-## ABI and Layout
-
-- Use `#[repr(C)]` for FFI-facing structs. For untrusted enum tags, accept an
-  ABI-defined integer and validate it before conversion to a Rust enum;
-  `repr(C)` alone does not make invalid enum discriminants safe.
-- Use ABI-stable primitive types, pointers, and explicit lengths at the boundary.
-- Do not expose Rust-specific layout types such as `String`, `Vec<T>`,
-  `Result<T, E>`, trait objects, or non-`repr(C)` enums across FFI.
-- Version wire formats and ABI changes deliberately; preserve compatibility
-  unless the project explicitly accepts a breaking native contract change.
-- Keep cbindgen headers, `.def` exports, Dart FFI bindings, and native symbols
-  aligned when exported functions change.
-
-## ABI Change Checklist
-
-- Update the Rust export, symbol list, cbindgen output, and Dart FFI binding
-  together.
-- Preserve old exported functions when compatibility requires delegation instead
-  of replacement.
-- Version new wire formats and keep decoders backward-compatible when older
-  payloads are still supported.
-- Add or update ABI, symbol, layout, wire-format, and Dart/native alignment
-  tests for every exported contract change.
-- Document intentional breaking ABI changes in the changelog or native docs.
-
-## Allocation and Resources
-
-- Make allocation and release responsibilities explicit for every buffer,
-  handle, string, and native resource.
-- Free memory with the same allocator and layer that allocated it.
-- Prefer RAII internally and expose explicit release functions only at the ABI
-  edge.
-- Make handle ownership, invalidation, and thread-safety rules explicit.
-- On partial failure, release already-acquired native resources before returning.
-
-## Concurrency
-
-- Treat shared handles, ODBC connections, global registries, and telemetry state
-  as concurrency-sensitive.
-- Require explicit synchronization for mutable shared state.
-- Do not assume a foreign caller serializes calls unless the ABI contract says
-  so and tests cover it.
+Specify owners and release for buffers, strings, handles and all resources.
+Use RAII internally and explicit release functions only at the ABI edge.
+Free in the allocating layer with the same allocator. Unwind partial
+acquisitions on failure. Specify handle invalidation and thread safety.
+Synchronize shared mutation including handles, connections, registries
+and telemetry. Assume concurrent callers unless the ABI and tests
+guarantee serialization.

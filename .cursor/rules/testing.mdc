@@ -4,67 +4,49 @@ globs: ["test/**/*.dart", "native/**/tests/**/*.rs", "native/**/tests.rs", "scri
 alwaysApply: false
 ---
 
-# Testing Standards
+# Validation
 
-## Evidence for Reviews and Improvements
+## Evidence
 
-- Apply this policy to reviews and improvements in every executable layer,
-  including Dart, Rust, FFI, hooks, scripts, and build or release automation.
-- Identify the affected behavior, invariant, or contract and the checks that
-  demonstrate it before changing code. Preserve public contracts and ABI unless
-  the task explicitly authorizes changing them.
-- Every behavioral or structural improvement must have relevant automated
-  tests demonstrating correctness or preserved behavior. Run existing tests
-  when they already prove the claim; add or extend tests for uncovered cases.
-  Do not add tests that only mirror implementation details.
-- A review without code changes must report its scope, evidence, findings, and
-  gaps. Reading code alone is not proof of correctness, full review coverage,
-  or a performance gain; do not invent tests for a review with no new behavior.
-- For rule-only or documentation-only edits, validate references, consistency,
-  and diff hygiene. Run behavioral tests if executable behavior is affected.
-- Report exact commands, tested revision or diff, results, and skipped or
-  blocked checks. Keep unvalidated claims explicitly pending; compilation,
-  static analysis, and a passing unrelated suite do not replace targeted tests.
-
-## Performance Evidence
-
-For speed or memory claims, also apply `performance.mdc`. Keep reproducible
-before/after benchmarks separate from correctness tests.
+- Before any code change identify the contract and checks, including hooks,
+  scripts and CI. Preserve public API and ABI unless explicitly authorized.
+- Prove behavior and refactors with relevant automated tests. Reuse coverage,
+  fill gaps and avoid assertions tied to implementation. Compilation, analysis
+  and unrelated tests cannot prove correctness.
+- For reviews report scope, evidence, findings and gaps. Reading alone cannot
+  establish correctness, full coverage or gains. Avoid contrived review tests.
+- For docs and rules check references, consistency and diff hygiene. Test any
+  executable changes. For speed or memory apply `performance.mdc` separately.
+- Report revision or diff, exact commands, results, skips and blockers.
+  Keep unverified claims pending.
 
 ## Test design
 
-- Mirror Dart production paths in `test/`. For Rust use inline unit tests and
-  crate integration tests per `rust_testing.mdc`.
-- Choose the simplest level that proves behavior. Use unit tests for pure
-  logic and typed errors, service tests for collaboration, integration tests
-  for real FFI or asset contracts, and controlled E2E for live drivers.
-- Group by observable behavior. Arrange, act and assert one contract per
-  deterministic, isolated test. Name it `should_<behavior>_when_<condition>`.
-  Assert specific failures, including null, empty and boundary cases.
-- Mock external boundaries only (DB, FFI, platform, network or process).
-  Prefer real domain values and fakes for behavior.
+Mirror Dart paths under `test/`. Follow `rust_testing.mdc` for Rust unit
+and crate integration tests. Choose the simplest level proving the behavior.
 
-## Confirmed Bug Regression
+| Contract | Level |
+| --- | --- |
+| Pure logic and typed errors | Unit |
+| Collaboration | Service |
+| Real FFI and assets | Integration |
+| Live drivers | Controlled E2E |
 
-- Add a regression test in the same change as the fix for every confirmed bug.
-- Cover the actual failing input or sequence and assert the expected behavior,
-  not merely absence of an exception. Include valid-path and boundary cases
-  needed to show that the fix preserves existing contracts.
-- Run the regression against the broken behavior first when feasible, then
-  verify it passes with the fix. Report when the failing baseline cannot be run.
-- Keep the test in the suite so a returning failure is detected.
-- Do not mark a bug fixed without its regression test passing. If prerequisites
-  block execution, report the fix as pending validation; inability to run the
-  failing baseline does not waive the regression-test requirement.
-- Name the test after the broken behavior:
-  `should_<behavior>_when_<condition>`.
-- Use the simplest level that reproduces the bug: unit, integration, or E2E.
+Group by behavior. Name tests `should_<behavior>_when_<condition>`.
+Arrange, act and assert one observable contract per isolated, deterministic
+test. Assert specific failures and cover null, empty and edge cases.
+Use real domain values and fakes. Mock only external boundaries such as
+databases, FFI, platform, network or processes.
 
-## Environment-Dependent Tests
+## Confirmed bugs
 
-- Gate live or environment-dependent tests clearly.
-- Skip optional environment-driven tests with explicit messages when
-  prerequisites are missing. If a run explicitly requires that environment,
-  report missing prerequisites as failed or blocked validation, not success.
-- Do not convert assertion failures into skips or weaken assertions to pass.
-- Keep helpers for env loading and test setup centralized.
+Include a permanent regression test in the fix. Reproduce the failing input
+or sequence, assert the expected outcome and protect valid and boundary cases.
+Run against the broken baseline first when feasible and report if unavailable.
+The fix stays pending until that test passes, even if prerequisites are missing.
+
+## Environment
+
+Centralize setup and environment loading. Gate live tests explicitly.
+Explain optional skips. Missing required prerequisites block or fail validation.
+Never weaken assertions or turn failures into skips.

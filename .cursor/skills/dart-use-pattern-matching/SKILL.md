@@ -8,10 +8,6 @@ description: >-
   segments, String.split() tokens, Records, or Maps, or enforcing exhaustiveness
   on sealed classes. Don't use for simple boolean conditions, single-variable
   type promotion (use `is`), or basic collection filtering.
-metadata:
-  model: models/gemini-3.1-pro-preview
-  last_modified: Wed, 23 Sep 2026 22:10:00 GMT
 ---
 
-Read and follow the [shared skill](../../../.agents/skills/dart-use-pattern-matching/SKILL.md).
-Resolve its examples and references relative to the shared skill directory.
+Follow [instructions](../../../.agents/skills/dart-use-pattern-matching/SKILL.md). Resolve resources there.
