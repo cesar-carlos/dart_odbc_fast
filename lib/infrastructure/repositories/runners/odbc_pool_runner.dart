@@ -298,7 +298,7 @@ class OdbcPoolRunner {
         final payload = await ffi.async.poolGetStateJson(poolId);
         if (payload == null || payload.isEmpty) {
           return await ffi.convertNativeErrorToFailure<Map<String, Object?>>(
-            errorFactory: odbcQueryErrorFactory,
+            errorFactory: odbcConnectionErrorFactory,
             fallbackMessage: 'Failed to get detailed pool state',
           );
         }
@@ -307,7 +307,7 @@ class OdbcPoolRunner {
         final payload = ffi.sync.poolGetStateJson(poolId);
         if (payload == null || payload.isEmpty) {
           return await ffi.convertNativeErrorToFailure<Map<String, Object?>>(
-            errorFactory: odbcQueryErrorFactory,
+            errorFactory: odbcConnectionErrorFactory,
             fallbackMessage: 'Failed to get detailed pool state',
           );
         }
@@ -316,14 +316,22 @@ class OdbcPoolRunner {
         );
       }
       if (decoded == null) {
-        return const Failure<Map<String, Object?>, OdbcError>(
-          QueryError(message: 'Invalid detailed pool state payload format'),
+        return Failure<Map<String, Object?>, OdbcError>(
+          metadataProtocolError(
+            'poolGetStateDetailed',
+            'Invalid detailed pool state payload format',
+          ),
         );
       }
       return Success(decoded);
-    } on FormatException catch (e) {
+    } on FormatException catch (e, st) {
       return Failure<Map<String, Object?>, OdbcError>(
-        QueryError(message: 'Invalid detailed pool state JSON: ${e.message}'),
+        metadataProtocolError(
+          'poolGetStateDetailed',
+          'Invalid detailed pool state JSON: ${e.message}',
+          cause: e,
+          stackTrace: st,
+        ),
       );
     } on Exception catch (e, st) {
       return Failure<Map<String, Object?>, OdbcError>(

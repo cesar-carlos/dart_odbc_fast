@@ -122,20 +122,25 @@ impl ConnectionPool {
     }
 
     pub fn health_check(&self) -> bool {
-        let Ok(pooled) = self.get() else { return false };
+        self.check_health().is_ok()
+    }
+
+    pub(crate) fn check_health(&self) -> Result<()> {
+        let pooled = self.get()?;
         if pooled.cached().was_validated_on_checkout() {
-            return true;
+            return Ok(());
         }
-        let ok = pooled
+        let result = pooled
             .get_connection()
             .execute(&self.config.health_check_query, (), None)
-            .is_ok();
-        if ok {
+            .map(|_| ())
+            .map_err(OdbcError::from);
+        if result.is_ok() {
             pooled.cached().mark_validated_on_checkout();
         } else {
             pooled.cached().mark_unusable();
         }
-        ok
+        result
     }
 
     pub fn max_size(&self) -> u32 {

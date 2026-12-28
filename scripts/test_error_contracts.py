@@ -18,6 +18,10 @@ class ErrorContracts(unittest.TestCase):
         self.assertTrue(list(violations('msg.contains("Timeout")', ".rs")))
         self.assertTrue(list(violations("message.toLowerCase().contains('timed out')", ".dart")))
 
+    def test_rejects_dropped_diagnostics(self):
+        self.assertTrue(list(violations('msg.contains("cancelled")', ".rs")))
+        self.assertTrue(list(violations("on FormatException { return null; }", ".dart")))
+
     def test_accepts_propagation_and_codes(self):
         self.assertFalse(list(violations("on Object { rethrow; }", ".dart")))
         self.assertFalse(list(violations("conn.rollback()?; // let _ = db.rollback();", ".rs")))

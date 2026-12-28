@@ -232,8 +232,6 @@ class OdbcQueryMultiRunner {
         return Success(parser.toQueryResultMulti(items));
       } on OdbcError catch (e) {
         return Failure(e);
-      } on FormatException catch (e) {
-        return Failure(MalformedPayloadError(message: e.message));
       } on Exception catch (e, st) {
         return Failure(
           translateOdbcError(e, operation: 'executeQuery', stackTrace: st),
@@ -333,8 +331,6 @@ class OdbcQueryMultiRunner {
         return Success(parser.toQueryResultMulti(items));
       } on OdbcError catch (e) {
         return Failure(e);
-      } on FormatException catch (e) {
-        return Failure(MalformedPayloadError(message: e.message));
       } on Exception catch (e, st) {
         return Failure(
           translateOdbcError(e, operation: 'executeQuery', stackTrace: st),

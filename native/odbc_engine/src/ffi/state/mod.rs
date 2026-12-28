@@ -291,6 +291,19 @@ pub fn clear_connection_error(conn_id: u32) {
 
 // --- Legacy global error (own RwLock) ---------------------------------------
 
+// Calls without a connection id (connect, pool, etc.) may run on different
+// workers. Keep the immediate readback stable, including buffer-size retries.
+// The original global slot remains available to legacy callers on other threads.
+thread_local! {
+    static CALL_ERROR: std::cell::RefCell<Option<ConnectionError>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn begin_call() {
+    CALL_ERROR.with(|slot| {
+        slot.borrow_mut().take();
+    });
+}
+
 fn legacy_error_lock() -> &'static RwLock<LegacyGlobalError> {
     static SLOT: OnceLock<RwLock<LegacyGlobalError>> = OnceLock::new();
     SLOT.get_or_init(|| RwLock::new(LegacyGlobalError::default()))
@@ -329,6 +342,7 @@ pub fn legacy_global_error_write() -> Option<RwLockWriteGuard<'static, LegacyGlo
 
 /// Convenience setter for the plain-message side of the legacy global error.
 pub fn set_legacy_global_error(message: String) {
+    CALL_ERROR.with(|slot| slot.replace(Some(ConnectionError::new(message.clone()))));
     if let Some(mut guard) = legacy_global_error_write() {
         guard.message = Some(message);
         guard.structured = None;
@@ -337,6 +351,7 @@ pub fn set_legacy_global_error(message: String) {
 
 /// Convenience setter for the structured side of the legacy global error.
 pub fn set_legacy_global_structured_error(error: StructuredError) {
+    CALL_ERROR.with(|slot| slot.replace(Some(ConnectionError::from_structured(error.clone()))));
     if let Some(mut guard) = legacy_global_error_write() {
         guard.message = Some(error.message.clone());
         guard.structured = Some(error);
@@ -346,6 +361,11 @@ pub fn set_legacy_global_structured_error(error: StructuredError) {
 /// Read the legacy global error message, defaulting to `"No error"` to
 /// preserve the historical FFI contract.
 pub fn legacy_global_error_message() -> String {
+    if let Some(message) =
+        CALL_ERROR.with(|slot| slot.borrow().as_ref().map(|e| e.simple_message.clone()))
+    {
+        return message;
+    }
     legacy_global_error_read()
         .and_then(|g| g.message.clone())
         .unwrap_or_else(|| "No error".to_string())
@@ -353,6 +373,11 @@ pub fn legacy_global_error_message() -> String {
 
 /// Read the legacy global structured error.
 pub fn legacy_global_structured_error() -> Option<StructuredError> {
+    if let Some(diagnostic) =
+        CALL_ERROR.with(|slot| slot.borrow().as_ref().map(|e| e.structured.clone()))
+    {
+        return diagnostic;
+    }
     legacy_global_error_read().and_then(|g| g.structured.clone())
 }
 

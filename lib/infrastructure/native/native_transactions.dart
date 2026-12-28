@@ -133,13 +133,24 @@ mixin _NativeTransactions on _NativeOdbcState {
     final out = <Xid>[];
     for (var i = 0; i < count; i++) {
       final entry = _native.xaRecoverGet(i);
-      if (entry == null) continue;
-      // Skip malformed neighbours that violated X/Open length limits
-      // instead of aborting recovery for every prepared branch.
-      if (entry.gtrid.isEmpty ||
+      // Foreign XIDs have already been filtered by the engine. Once a
+      // count is advertised, every index belongs to this recovery snapshot.
+      if (entry == null ||
+          entry.gtrid.isEmpty ||
           entry.gtrid.length > 64 ||
           entry.bqual.length > 64) {
-        continue;
+        final cause = NativeCallContext.takeFailure();
+        final failure = MalformedPayloadError(
+          message: 'Failed to read XA recovery entry $i of $count',
+          details: OdbcErrorDetails(
+            operation: 'xaRecover',
+            connectionId: connectionId.toString(),
+            cause: cause ?? const FormatException('Invalid XA recovery entry'),
+            stackTrace: StackTrace.current,
+          ),
+        );
+        NativeCallContext.record(failure);
+        return null;
       }
       out.add(
         Xid(

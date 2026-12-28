@@ -411,28 +411,52 @@ void main() {
         connection.dispose();
       });
 
-      test('should_skip_invalid_xids_and_return_valid_entries', () {
+      for (final invalidIndex in [0, 2]) {
+        test('should_reject_invalid_counted_xid_at_index_$invalidIndex', () {
+          final connection = _connection(
+            TestOdbcBindingsOverrides(
+              init: _initSuccess,
+              xaRecoverCount: _xaRecoverCount3,
+              xaRecoverGet: (i, format, g, gSize, gLen, b, bSize, bLen) =>
+                  _xaRecoverMixedEntries(
+                i == invalidIndex ? i : 1,
+                format,
+                g,
+                gSize,
+                gLen,
+                b,
+                bSize,
+                bLen,
+              ),
+            ),
+          )..initialize();
+          addTearDown(connection.dispose);
+          expect(connection.xaRecover(1), isNull);
+        });
+      }
+
+      test('should_return_all_valid_recovered_entries', () {
         final connection = _connection(
-          const TestOdbcBindingsOverrides(
+          TestOdbcBindingsOverrides(
             init: _initSuccess,
-            xaRecoverCount: _xaRecoverCount3,
-            xaRecoverGet: _xaRecoverMixedEntries,
-          ),
-        )..initialize();
-
-        final xids = connection.xaRecover(1);
-
-        expect(xids, hasLength(1));
-        expect(
-          xids!.single,
-          equals(
-            Xid(
-              formatId: 7,
-              gtrid: Uint8List.fromList([0x41]),
+            xaRecoverCount: (_) => 1,
+            xaRecoverGet: (i, format, g, gSize, gLen, b, bSize, bLen) =>
+                _xaRecoverMixedEntries(
+              1,
+              format,
+              g,
+              gSize,
+              gLen,
+              b,
+              bSize,
+              bLen,
             ),
           ),
-        );
-        connection.dispose();
+        )..initialize();
+        addTearDown(connection.dispose);
+        expect(connection.xaRecover(1), [
+          Xid(formatId: 7, gtrid: Uint8List.fromList([0x41])),
+        ]);
       });
 
       test('should_return_empty_list_when_no_prepared_xids_exist', () {

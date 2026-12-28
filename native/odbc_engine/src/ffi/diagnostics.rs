@@ -9,7 +9,7 @@ use std::os::raw::{c_char, c_int, c_uint};
 
 #[no_mangle]
 pub extern "C" fn odbc_get_error(buffer: *mut c_char, buffer_len: c_uint) -> c_int {
-    crate::ffi_guard_int!({
+    super::guard::call_int(|| {
         if buffer.is_null() || buffer_len == 0 {
             return -1;
         }
@@ -45,7 +45,7 @@ pub extern "C" fn odbc_get_structured_error(
     buffer_len: c_uint,
     out_written: *mut c_uint,
 ) -> c_int {
-    crate::ffi_guard_int!({
+    super::guard::call_int(|| {
         if buffer.is_null() || out_written.is_null() {
             return -1;
         }
@@ -97,7 +97,7 @@ pub extern "C" fn odbc_get_structured_error_for_connection(
     buffer_len: c_uint,
     out_written: *mut c_uint,
 ) -> c_int {
-    crate::ffi_guard_int!({
+    super::guard::call_int(|| {
         if buffer.is_null() || out_written.is_null() {
             return -1;
         }

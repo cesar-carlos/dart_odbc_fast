@@ -78,12 +78,18 @@ mixin _NativePool on _NativeOdbcState {
         failed: (value) => !value,
       );
 
-  ({int size, int idle})? poolGetState(int poolId) =>
-      _native.poolGetState(poolId);
+  ({int size, int idle})? poolGetState(int poolId) => _captureSync(
+        'poolGetState',
+        () => _native.poolGetState(poolId),
+        failed: (value) => value == null,
+      );
 
   /// Returns pool state telemetry payload as JSON, or null on failure.
-  Map<String, dynamic>? poolGetStateJson(int poolId) =>
-      _native.poolGetStateJson(poolId);
+  Map<String, dynamic>? poolGetStateJson(int poolId) => _captureSync(
+        'poolGetStateDetailed',
+        () => _native.poolGetStateJson(poolId),
+        failed: (value) => value == null,
+      );
 
   bool poolSetSize(int poolId, int newMaxSize) => _captureSync(
         'poolSetSize',

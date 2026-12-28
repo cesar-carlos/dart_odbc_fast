@@ -5,6 +5,25 @@ Versions: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
+## [5.3.1] - 2026-12-28
+
+### Fixed
+
+- Streaming distinguishes explicit cancellation from driver messages containing
+  the word 'cancelled'. Unexpected worker disconnections now report a failure
+  even when polling before the first fetch.
+- Connection, pool health and streaming failures retain driver SQLSTATE and
+  native codes. Invalid pool lookups report their own diagnostics, including
+  when other workers fail concurrently.
+- Synchronous and worker-backed operations agree on unsupported cancellation,
+  unsupported bulk operations and pool error classification.
+- Malformed catalog, metadata and multi-result responses preserve diagnostic
+  context. XA recovery fails if a reported entry cannot be read, so a partial
+  list cannot be mistaken for a complete recovery.
+
+The public Dart signatures and native ABI are unchanged. Use the matching
+5.3.1 native library for the driver and streaming fixes.
+
 ## [5.3.0] - 2026-12-28
 
 ### Added

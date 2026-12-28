@@ -287,7 +287,14 @@ pub extern "C" fn odbc_stream_poll_async(stream_id: c_uint, out_status: *mut c_i
             return -1;
         }
 
-        let status = match state::with_stream_mut(stream_id, |stream| stream.poll_status()) {
+        let (status, failure) = match state::with_stream_mut(stream_id, |stream| {
+            let status = stream.poll_status();
+            let failure = match stream {
+                StreamKind::AsyncBatched(s) => s.stream_error.clone(),
+                _ => None,
+            };
+            (status, failure)
+        }) {
             Some(status) => status,
             None => {
                 if let Some(mut gs) = try_lock_global_state() {
@@ -297,6 +304,12 @@ pub extern "C" fn odbc_stream_poll_async(stream_id: c_uint, out_status: *mut c_i
             }
         };
 
+        if let Some(error) = failure {
+            let id = state::stream_connection_id(stream_id);
+            if let Some(mut gs) = try_lock_global_state() {
+                set_operation_error(&mut gs, id, "odbc_stream_poll_async", error);
+            }
+        }
         // SAFETY: `out_status` is non-null (checked above).
         unsafe {
             *out_status = status;

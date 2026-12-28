@@ -3,6 +3,8 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:odbc_fast/domain/errors/odbc_error.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
 import 'package:odbc_fast/infrastructure/native/wrappers/catalog_query.dart';
 import 'package:test/test.dart';
 
@@ -17,6 +19,17 @@ void main() {
     setUp(() {
       backend = FakeOdbcConnectionBackend();
       catalog = CatalogQuery(backend, 42);
+    });
+
+    test('should_report_protocol_failure_when_catalog_is_truncated', () {
+      backend.catalogTablesResult = Uint8List.fromList([1, 2, 3]);
+      NativeCallContext.capture(() {
+        expect(catalog.tables(), isNull);
+        final error = NativeCallContext.takeFailure();
+        expect(error, isA<MalformedPayloadError>());
+        expect(error!.details.cause, isA<FormatException>());
+        expect(error.details.stackTrace, isNotNull);
+      });
     });
 
     test('connectionId returns constructor value', () {

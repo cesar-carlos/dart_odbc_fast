@@ -177,6 +177,10 @@ void main() {
         (result.exceptionOrNull()! as QueryError).message,
         contains('Invalid driver capabilities JSON'),
       );
+      final error = result.exceptionOrNull()! as OdbcError;
+      expect(error.code, OdbcErrorCode.protocol);
+      expect(error.details.cause, isA<FormatException>());
+      expect(error.details.stackTrace, isNotNull);
     });
 
     test(

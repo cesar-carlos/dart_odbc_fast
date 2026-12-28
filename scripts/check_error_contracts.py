@@ -8,11 +8,15 @@ ROOT = Path(__file__).resolve().parents[1]
 RULES = {
     ".dart": {
         "empty or sentinel-only broad catch": re.compile(
-            r"\b(?:on\s+(?:Object|Exception)\s*(?:catch\s*\([^)]*\))?|catch\s*\([^)]*\))"
+            r"\b(?:on\s+(?:Object|Exception|FormatException)\s*(?:catch\s*\([^)]*\))?|catch\s*\([^)]*\))"
             r"\s*\{\s*(?:return\s+(?:null|false|true|0|-1)\s*;\s*)?\}"
         ),
     },
     ".rs": {
+        "cancellation classification by message": re.compile(
+            r'\b(?:msg|message|error|err|text)\s*(?:\.\s*(?:to_lowercase|to_string)\(\))?'
+            r'\s*\.\s*contains\(\s*"[^"\n]*cancel', re.I
+        ),
         "ignored transaction cleanup": re.compile(
             r"\blet\s+_\s*=\s*[^;{}]*?\.\s*(?:commit|rollback|set_autocommit|disconnect)"
             r"\s*\([^;{}]*?\)\s*;"

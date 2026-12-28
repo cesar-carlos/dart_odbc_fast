@@ -111,7 +111,7 @@ pub extern "C" fn odbc_connect(conn_str: *const c_char) -> c_uint {
             }
             Err(e) => {
                 // Connection failed before conn_id is available, use global error
-                set_error(&mut state, format!("odbc_connect failed: {}", e));
+                set_operation_error(&mut state, None, "odbc_connect", e);
                 0
             }
         }
@@ -190,10 +190,7 @@ pub extern "C" fn odbc_connect_with_timeout(conn_str: *const c_char, timeout_ms:
                 conn_id
             }
             Err(e) => {
-                set_error(
-                    &mut state,
-                    format!("odbc_connect_with_timeout failed: {}", e),
-                );
+                set_operation_error(&mut state, None, "odbc_connect_with_timeout", e);
                 0
             }
         }

@@ -24,7 +24,7 @@ pub(super) fn pool_create_inner(
             let Some(mut gs) = try_lock_global_state() else {
                 return 0;
             };
-            set_error(&mut gs, format!("odbc_pool_create failed: {}", e));
+            set_operation_error(&mut gs, None, "odbc_pool_create", e);
             0
         }
     }

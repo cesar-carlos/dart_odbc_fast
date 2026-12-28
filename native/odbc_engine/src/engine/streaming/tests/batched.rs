@@ -86,7 +86,9 @@ fn test_batched_streaming_state_copy_fills_partial_out_without_buffer_too_small(
 #[test]
 fn test_batched_streaming_state_error() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("test error".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "test error".to_string(),
+    )));
     drop(tx);
 
     let mut state = BatchedStreamingState::from_receiver(rx, 10);
@@ -139,7 +141,9 @@ fn test_batched_request_cancel_sets_atomic_flag() {
 #[test]
 fn test_batched_fetch_repeats_stream_error_without_recv() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("sticky".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "sticky".to_string(),
+    )));
     drop(tx);
 
     let mut state = BatchedStreamingState::from_receiver(rx, 4);
@@ -165,7 +169,9 @@ fn test_batched_copy_returns_end_when_already_done() {
 #[test]
 fn test_batched_copy_sticky_stream_error() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("copy sticky".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "copy sticky".to_string(),
+    )));
     drop(tx);
 
     let mut state = BatchedStreamingState::from_receiver(rx, 4);
@@ -178,7 +184,9 @@ fn test_batched_copy_sticky_stream_error() {
 #[test]
 fn test_batched_copy_returns_error_from_worker() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("copy fail".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "copy fail".to_string(),
+    )));
     drop(tx);
 
     let mut state = BatchedStreamingState::from_receiver(rx, 4);
@@ -225,7 +233,7 @@ fn test_batched_worker_crashed_fetch_is_sticky() {
     let e1 = state.fetch_next_chunk().unwrap_err();
     let e2 = state.fetch_next_chunk().unwrap_err();
     assert!(matches!(e1, OdbcError::WorkerCrashed(_)));
-    assert!(matches!(e2, OdbcError::InternalError(_)));
+    assert!(matches!(e2, OdbcError::WorkerCrashed(_)));
     assert!(e2.to_string().contains("disconnected"));
     assert!(state.done);
 }
@@ -239,7 +247,7 @@ fn test_batched_worker_crashed_copy_is_sticky() {
     let e1 = state.copy_next_chunk(&mut out).unwrap_err();
     let e2 = state.copy_next_chunk(&mut out).unwrap_err();
     assert!(matches!(e1, OdbcError::WorkerCrashed(_)));
-    assert!(matches!(e2, OdbcError::InternalError(_)));
+    assert!(matches!(e2, OdbcError::WorkerCrashed(_)));
 }
 #[test]
 fn test_batched_has_more_false_after_worker_crashed() {
@@ -253,7 +261,9 @@ fn test_batched_has_more_false_after_worker_crashed() {
 #[test]
 fn test_batched_stream_error_sets_has_more_until_fetch() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("before fetch".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "before fetch".to_string(),
+    )));
     drop(tx);
 
     let state = BatchedStreamingState::from_receiver(rx, 4);
@@ -284,4 +294,26 @@ fn test_batched_has_more_false_after_done_message() {
     assert!(state.has_more());
     assert_eq!(state.fetch_next_chunk().unwrap(), None);
     assert!(!state.has_more());
+}
+
+#[test]
+fn should_preserve_driver_failure_when_message_mentions_cancelled() {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let error = OdbcError::Structured {
+        sqlstate: *b"42S02",
+        native_code: 208,
+        message: "missing cancelled_orders".into(),
+    };
+    tx.send(BatchedMessage::from(error))
+        .expect("receiver is alive");
+    let mut state = BatchedStreamingState::from_receiver(rx, 4);
+    for _ in 0..2 {
+        let failure = state.fetch_next_chunk().expect_err("failure is sticky");
+        assert_eq!(failure.sqlstate(), *b"42S02");
+        assert_eq!(failure.native_code(), 208);
+    }
+    assert!(matches!(
+        BatchedMessage::from(OdbcError::Cancelled),
+        BatchedMessage::Cancelled
+    ));
 }

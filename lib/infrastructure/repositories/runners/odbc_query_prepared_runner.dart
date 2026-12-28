@@ -302,7 +302,7 @@ class OdbcQueryPreparedRunner {
                 '${error.message}. $odbcCancelStatementPreferQueryTimeoutHint',
             sqlState: error.sqlState,
             nativeCode: error.nativeCode,
-            details: error.details,
+            details: error.details.copyWith(code: OdbcErrorCode.unsupported),
           ),
         );
       }

@@ -301,6 +301,37 @@ pub(crate) fn set_connection_structured_error(
     state::set_legacy_global_structured_error(error);
 }
 
+/// Preserve driver fields alongside the legacy operation prefix.
+pub(crate) fn set_operation_error(
+    state: &mut GlobalState,
+    connection: Option<u32>,
+    operation: &str,
+    error: crate::error::OdbcError,
+) {
+    let message = format!("{operation} failed: {error}");
+    if let crate::error::OdbcError::Structured {
+        sqlstate,
+        native_code,
+        ..
+    } = error
+    {
+        let diagnostic = crate::error::StructuredError {
+            sqlstate,
+            native_code,
+            message,
+        };
+        if let Some(id) = connection {
+            set_connection_structured_error(state, id, diagnostic);
+        } else {
+            set_structured_error(state, diagnostic);
+        }
+    } else if let Some(id) = connection {
+        set_connection_error(state, id, message);
+    } else {
+        set_error(state, message);
+    }
+}
+
 /// Set global error (for functions without conn_id like odbc_init).
 /// Sprint 4 follow-up A2: legacy global error lives in its own RwLock
 /// (see [`state::set_legacy_global_error`]). The `state` parameter is
@@ -310,10 +341,6 @@ pub(crate) fn set_error(_state: &mut GlobalState, error: String) {
 }
 
 /// Set global structured error (for functions without conn_id).
-#[allow(
-    dead_code,
-    reason = "Legacy FFI error shim; ODBC-ENG-424; remove by 2026-09-30."
-)]
 pub(crate) fn set_structured_error(_state: &mut GlobalState, error: crate::error::StructuredError) {
     state::set_legacy_global_structured_error(error);
 }

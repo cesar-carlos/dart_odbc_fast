@@ -1,5 +1,9 @@
 import 'dart:typed_data';
 
+import 'package:logging/logging.dart';
+import 'package:odbc_fast/domain/errors/odbc_error.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
+
 import 'package:odbc_fast/infrastructure/native/odbc_connection_backend.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol.dart';
 
@@ -37,7 +41,7 @@ class CatalogQuery {
       catalog: catalog,
       schema: schema,
     );
-    return _parse(raw);
+    return _parse(raw, 'catalogTables');
   }
 
   /// Queries the database catalog for column information.
@@ -46,7 +50,7 @@ class CatalogQuery {
   /// Returns a [ParsedRowBuffer] on success, null on failure.
   ParsedRowBuffer? columns(String table) {
     final raw = _backend.catalogColumns(_connectionId, table);
-    return _parse(raw);
+    return _parse(raw, 'catalogColumns');
   }
 
   /// Queries the database catalog for data type information.
@@ -55,14 +59,29 @@ class CatalogQuery {
   /// Returns a [ParsedRowBuffer] on success, null on failure.
   ParsedRowBuffer? typeInfo() {
     final raw = _backend.catalogTypeInfo(_connectionId);
-    return _parse(raw);
+    return _parse(raw, 'catalogTypeInfo');
   }
 
-  static ParsedRowBuffer? _parse(Uint8List? raw) {
+  ParsedRowBuffer? _parse(Uint8List? raw, String operation) {
     if (raw == null || raw.isEmpty) return null;
     try {
       return BinaryProtocolParser.parse(raw);
-    } on FormatException {
+    } on FormatException catch (error, stack) {
+      final failure = MalformedPayloadError(
+        message: 'Invalid catalog response during $operation',
+        details: OdbcErrorDetails(
+          operation: operation,
+          connectionId: _connectionId.toString(),
+          cause: error,
+          stackTrace: stack,
+        ),
+      );
+      if (NativeCallContext.current == null) {
+        // Standalone wrappers keep their nullable contract. Never log payloads.
+        Logger('odbc_fast.catalog').warning(failure.message, null, stack);
+      } else {
+        NativeCallContext.record(failure);
+      }
       return null;
     }
   }

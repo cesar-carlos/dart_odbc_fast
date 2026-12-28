@@ -105,12 +105,7 @@ pub(crate) fn apply_stream_fetch_result(
             0
         }
         Err(e) => {
-            let message = format!("odbc_stream_fetch failed: {}", e);
-            if let Some(conn_id) = stream_conn_id {
-                set_connection_error(state, conn_id, message);
-            } else {
-                set_error(state, message);
-            }
+            set_operation_error(state, stream_conn_id, "odbc_stream_fetch", e);
             -1
         }
     }

@@ -40,7 +40,16 @@ pub(crate) enum BatchedMessage {
     Batch(Vec<u8>),
     Done,
     Cancelled,
-    Error(String),
+    Error(OdbcError),
+}
+
+impl From<OdbcError> for BatchedMessage {
+    fn from(error: OdbcError) -> Self {
+        match error {
+            OdbcError::Cancelled => Self::Cancelled,
+            other => Self::Error(other),
+        }
+    }
 }
 
 pub struct BatchedStreamingState {
@@ -49,7 +58,7 @@ pub struct BatchedStreamingState {
     pub(crate) offset: usize,
     chunk_size: usize,
     pub(crate) done: bool,
-    pub(crate) stream_error: Option<String>,
+    pub(crate) stream_error: Option<OdbcError>,
     pub(crate) cancelled: bool,
     pub(crate) cancel_requested: Arc<AtomicBool>,
     _join: Option<JoinHandle<()>>,
@@ -103,7 +112,7 @@ impl BatchedStreamingState {
 
     pub fn fetch_next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
         if let Some(ref msg) = self.stream_error {
-            return Err(OdbcError::InternalError(msg.clone()));
+            return Err(msg.clone());
         }
         if self.done {
             return Ok(None);
@@ -127,7 +136,7 @@ impl BatchedStreamingState {
                 }
                 Ok(BatchedMessage::Error(m)) => {
                     self.stream_error = Some(m.clone());
-                    return Err(OdbcError::InternalError(m));
+                    return Err(m);
                 }
                 Err(disc_err) => {
                     // A5 fix: receiver disconnected without sending Done/Error. The
@@ -135,7 +144,7 @@ impl BatchedStreamingState {
                     // instead of pretending the stream finished cleanly.
                     self.done = true;
                     let msg = format!("Stream worker disconnected unexpectedly: {disc_err}");
-                    self.stream_error = Some(msg.clone());
+                    self.stream_error = Some(OdbcError::WorkerCrashed(msg.clone()));
                     return Err(OdbcError::WorkerCrashed(msg));
                 }
             }
@@ -152,7 +161,7 @@ impl BatchedStreamingState {
 
     pub fn copy_next_chunk(&mut self, out: &mut [u8]) -> Result<StreamCopyResult> {
         if let Some(ref msg) = self.stream_error {
-            return Err(OdbcError::InternalError(msg.clone()));
+            return Err(msg.clone());
         }
         if self.done {
             return Ok(StreamCopyResult::End);
@@ -176,12 +185,12 @@ impl BatchedStreamingState {
                 }
                 Ok(BatchedMessage::Error(m)) => {
                     self.stream_error = Some(m.clone());
-                    return Err(OdbcError::InternalError(m));
+                    return Err(m);
                 }
                 Err(disc_err) => {
                     self.done = true;
                     let msg = format!("Stream worker disconnected unexpectedly: {disc_err}");
-                    self.stream_error = Some(msg.clone());
+                    self.stream_error = Some(OdbcError::WorkerCrashed(msg.clone()));
                     return Err(OdbcError::WorkerCrashed(msg));
                 }
             }
@@ -218,7 +227,7 @@ pub struct AsyncStreamingState {
     pub(crate) offset: usize,
     chunk_size: usize,
     done: bool,
-    stream_error: Option<String>,
+    pub(crate) stream_error: Option<OdbcError>,
     cancelled: bool,
     pub(crate) cancel_requested: Arc<AtomicBool>,
     _join: Option<JoinHandle<()>>,
@@ -282,6 +291,9 @@ impl AsyncStreamingState {
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.done = true;
+                self.stream_error = Some(OdbcError::WorkerCrashed(
+                    "Stream worker disconnected without a terminal message".into(),
+                ));
             }
         }
     }
@@ -313,7 +325,7 @@ impl AsyncStreamingState {
     /// If no batch is currently available, waits for the worker to produce one.
     pub fn fetch_next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
         if let Some(ref msg) = self.stream_error {
-            return Err(OdbcError::InternalError(msg.clone()));
+            return Err(msg.clone());
         }
         if self.done {
             return Ok(None);
@@ -337,13 +349,13 @@ impl AsyncStreamingState {
                 }
                 Ok(BatchedMessage::Error(m)) => {
                     self.stream_error = Some(m.clone());
-                    return Err(OdbcError::InternalError(m));
+                    return Err(m);
                 }
                 Err(disc_err) => {
                     // A5 fix: see BatchedStreamingState above for rationale.
                     self.done = true;
                     let msg = format!("Async stream worker disconnected unexpectedly: {disc_err}");
-                    self.stream_error = Some(msg.clone());
+                    self.stream_error = Some(OdbcError::WorkerCrashed(msg.clone()));
                     return Err(OdbcError::WorkerCrashed(msg));
                 }
             }
@@ -360,7 +372,7 @@ impl AsyncStreamingState {
 
     pub fn copy_next_chunk(&mut self, out: &mut [u8]) -> Result<StreamCopyResult> {
         if let Some(ref msg) = self.stream_error {
-            return Err(OdbcError::InternalError(msg.clone()));
+            return Err(msg.clone());
         }
         if self.done {
             return Ok(StreamCopyResult::End);
@@ -384,12 +396,12 @@ impl AsyncStreamingState {
                 }
                 Ok(BatchedMessage::Error(m)) => {
                     self.stream_error = Some(m.clone());
-                    return Err(OdbcError::InternalError(m));
+                    return Err(m);
                 }
                 Err(disc_err) => {
                     self.done = true;
                     let msg = format!("Async stream worker disconnected unexpectedly: {disc_err}");
-                    self.stream_error = Some(msg.clone());
+                    self.stream_error = Some(OdbcError::WorkerCrashed(msg.clone()));
                     return Err(OdbcError::WorkerCrashed(msg));
                 }
             }

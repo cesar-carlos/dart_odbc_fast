@@ -14,10 +14,14 @@ pub(super) fn pool_health_check(pool_id: c_uint) -> c_int {
     };
     let _checkout = super::checkout_checkin::PendingCheckoutGuard(pool_id);
 
-    if pool.health_check() {
-        1
-    } else {
-        0
+    match pool.check_health() {
+        Ok(()) => 1,
+        Err(error) => {
+            if let Some(mut gs) = try_lock_global_state() {
+                set_operation_error(&mut gs, None, "odbc_pool_health_check", error);
+            }
+            0
+        }
     }
 }
 
@@ -31,6 +35,9 @@ pub(super) fn pool_get_state(
     }
 
     let Some(pool) = state::get_pool(pool_id) else {
+        if let Some(mut gs) = try_lock_global_state() {
+            set_error(&mut gs, format!("Invalid pool ID: {}", pool_id));
+        }
         // SAFETY: `out_size` and `out_idle` are non-null (checked above).
         unsafe {
             *out_size = 0;
@@ -67,6 +74,9 @@ pub(super) fn pool_get_state_json(
     }
 
     let Some(pool) = state::get_pool(pool_id) else {
+        if let Some(mut gs) = try_lock_global_state() {
+            set_error(&mut gs, format!("Invalid pool ID: {}", pool_id));
+        }
         set_out_written_zero(out_written);
         return -1;
     };
@@ -114,6 +124,9 @@ pub(super) fn pool_get_state_json(
 
 pub(super) fn pool_set_size(pool_id: c_uint, new_max_size: c_uint) -> c_int {
     if new_max_size == 0 {
+        if let Some(mut gs) = try_lock_global_state() {
+            set_error(&mut gs, "Pool size must be positive".into());
+        }
         return -1;
     }
 
@@ -194,7 +207,7 @@ pub(super) fn pool_set_size(pool_id: c_uint, new_max_size: c_uint) -> c_int {
         Ok(pool) => pool,
         Err(e) => {
             if let Some(mut gs) = try_lock_global_state() {
-                set_error(&mut gs, format!("odbc_pool_set_size failed: {}", e));
+                set_operation_error(&mut gs, None, "odbc_pool_set_size", e);
             }
             return -1;
         }

@@ -392,9 +392,9 @@ impl StreamingExecutor {
         let worker_pool = Arc::clone(&buffer_pool);
         let join = std::thread::spawn(move || {
             let Ok(mut conn_guard) = conn_arc.lock() else {
-                let _ = tx.send(BatchedMessage::Error(
+                let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
                     "Failed to lock connection".to_string(),
-                ));
+                )));
                 return;
             };
             let _numeric = conn_guard.numeric_scope();
@@ -415,12 +415,7 @@ impl StreamingExecutor {
                     let _ = tx.send(BatchedMessage::Done);
                 }
                 Err(e) => {
-                    let msg = e.to_string();
-                    let _ = tx.send(if msg.contains("cancelled") {
-                        BatchedMessage::Cancelled
-                    } else {
-                        BatchedMessage::Error(msg)
-                    });
+                    let _ = tx.send(e.into());
                 }
             }
         });
@@ -491,9 +486,9 @@ impl StreamingExecutor {
         let worker_pool = Arc::clone(&buffer_pool);
         let join = std::thread::spawn(move || {
             let Ok(mut conn_guard) = conn_arc.lock() else {
-                let _ = tx.send(BatchedMessage::Error(
+                let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
                     "Failed to lock connection".to_string(),
-                ));
+                )));
                 return;
             };
             let _numeric = conn_guard.numeric_scope();
@@ -514,12 +509,7 @@ impl StreamingExecutor {
                     let _ = tx.send(BatchedMessage::Done);
                 }
                 Err(e) => {
-                    let msg = e.to_string();
-                    let _ = tx.send(if msg.contains("cancelled") {
-                        BatchedMessage::Cancelled
-                    } else {
-                        BatchedMessage::Error(msg)
-                    });
+                    let _ = tx.send(e.into());
                 }
             }
         });
@@ -581,9 +571,9 @@ impl StreamingExecutor {
             move || {
                 let _completion = WorkerCompletion::new(on_complete);
                 let Ok(mut conn_guard) = pooled.lock() else {
-                    let _ = tx.send(BatchedMessage::Error(
+                    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
                         "Failed to lock pooled connection".to_string(),
-                    ));
+                    )));
                     return;
                 };
                 let executor = StreamingExecutor::new(chunk_size).with_buffer_pool(worker_pool);
@@ -603,12 +593,7 @@ impl StreamingExecutor {
                         let _ = tx.send(BatchedMessage::Done);
                     }
                     Err(e) => {
-                        let msg = e.to_string();
-                        let _ = tx.send(if msg.contains("cancelled") {
-                            BatchedMessage::Cancelled
-                        } else {
-                            BatchedMessage::Error(msg)
-                        });
+                        let _ = tx.send(e.into());
                     }
                 }
             }
@@ -668,9 +653,9 @@ impl StreamingExecutor {
             move || {
                 let _completion = WorkerCompletion::new(on_complete);
                 let Ok(mut conn_guard) = pooled.lock() else {
-                    let _ = tx.send(BatchedMessage::Error(
+                    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
                         "Failed to lock pooled connection".to_string(),
-                    ));
+                    )));
                     return;
                 };
                 let executor = StreamingExecutor::new(chunk_size).with_buffer_pool(worker_pool);
@@ -690,12 +675,7 @@ impl StreamingExecutor {
                         let _ = tx.send(BatchedMessage::Done);
                     }
                     Err(e) => {
-                        let msg = e.to_string();
-                        let _ = tx.send(if msg.contains("cancelled") {
-                            BatchedMessage::Cancelled
-                        } else {
-                            BatchedMessage::Error(msg)
-                        });
+                        let _ = tx.send(e.into());
                     }
                 }
             }

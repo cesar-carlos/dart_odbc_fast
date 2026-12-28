@@ -305,9 +305,9 @@ class OdbcStreamRunner {
 
       try {
         decoder.assertExhausted();
-      } on FormatException catch (e) {
+      } on FormatException catch (e, st) {
         yield Failure<T, OdbcError>(
-          MalformedPayloadError(message: e.message),
+          translateOdbcError(e, operation: 'streamQueryMulti', stackTrace: st),
         );
         return;
       }

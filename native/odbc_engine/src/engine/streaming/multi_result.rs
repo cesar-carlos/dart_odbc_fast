@@ -545,9 +545,9 @@ fn spawn_multi_stream_worker(
         let worker_pool = Arc::clone(&buffer_pool);
         move || {
             let Ok(mut conn_guard) = conn_arc.lock() else {
-                let _ = tx.send(BatchedMessage::Error(
+                let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
                     "Failed to lock connection".to_string(),
-                ));
+                )));
                 return;
             };
             let _numeric = conn_guard.numeric_scope();
@@ -570,11 +570,8 @@ fn spawn_multi_stream_worker(
                         conn_guard.invalidate_prepared(&sql);
                     }
                 }
-                Err(OdbcError::Cancelled) => {
-                    let _ = tx.send(BatchedMessage::Cancelled);
-                }
                 Err(e) => {
-                    let _ = tx.send(BatchedMessage::Error(e.to_string()));
+                    let _ = tx.send(e.into());
                 }
             }
         }
@@ -611,9 +608,9 @@ fn spawn_multi_stream_worker_pooled(
         move || {
             let _completion = WorkerCompletion::new(on_complete);
             let Ok(mut conn_guard) = pooled.lock() else {
-                let _ = tx.send(BatchedMessage::Error(
+                let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
                     "Failed to lock pooled connection".to_string(),
-                ));
+                )));
                 return;
             };
             let mut on_item = |framed: Vec<u8>| -> Result<()> {
@@ -635,11 +632,8 @@ fn spawn_multi_stream_worker_pooled(
                         conn_guard.cached_mut().invalidate_prepared(&sql);
                     }
                 }
-                Err(OdbcError::Cancelled) => {
-                    let _ = tx.send(BatchedMessage::Cancelled);
-                }
                 Err(e) => {
-                    let _ = tx.send(BatchedMessage::Error(e.to_string()));
+                    let _ = tx.send(e.into());
                 }
             }
         }

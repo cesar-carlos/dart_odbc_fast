@@ -156,6 +156,7 @@ fn test_ffi_pool_get_state_null_out_idle() {
 #[test]
 fn test_ffi_pool_get_state_invalid_pool_id() {
     odbc_init();
+    state::set_legacy_global_error("unrelated".to_owned());
 
     let mut size: c_uint = 99;
     let mut idle: c_uint = 99;
@@ -164,6 +165,10 @@ fn test_ffi_pool_get_state_invalid_pool_id() {
     assert_eq!(result, -1, "Invalid pool ID should return -1");
     assert_eq!(size, 0, "out_size should be zeroed on error");
     assert_eq!(idle, 0, "out_idle should be zeroed on error");
+    assert_eq!(
+        state::legacy_global_error_message(),
+        format!("Invalid pool ID: {TEST_INVALID_ID}")
+    );
 }
 
 #[test]
@@ -187,12 +192,17 @@ fn test_ffi_pool_get_state_json_null_out_written() {
 #[test]
 fn test_ffi_pool_get_state_json_invalid_pool_id() {
     odbc_init();
+    state::set_legacy_global_error("unrelated".to_owned());
 
     let mut buf = [0u8; 256];
     let mut out: c_uint = 0;
     let result = odbc_pool_get_state_json(TEST_INVALID_ID, buf.as_mut_ptr(), 256, &mut out);
     assert_eq!(result, -1, "Invalid pool ID should return -1");
     assert_eq!(out, 0, "out_written should be 0 on error");
+    assert_eq!(
+        state::legacy_global_error_message(),
+        format!("Invalid pool ID: {TEST_INVALID_ID}")
+    );
 }
 
 #[test]
@@ -577,4 +587,20 @@ fn test_ffi_pool_release_raii_rollback_autocommit() {
     let _ = odbc_pool_release_connection(pooled_id2);
     let cr = odbc_pool_close(pool_id);
     assert_eq!(cr, 0);
+}
+
+#[test]
+fn should_isolate_pool_errors_when_another_thread_fails_before_readback() {
+    odbc_init();
+    assert_eq!(odbc_pool_health_check(TEST_INVALID_ID), -1);
+    std::thread::spawn(|| assert_eq!(odbc_pool_health_check(TEST_INVALID_ID - 1), -1))
+        .join()
+        .expect("concurrent invalid checkout");
+    let mut buffer = [0u8; 128];
+    let len = odbc_get_error(buffer.as_mut_ptr().cast(), 128);
+    assert!(len > 0);
+    assert_eq!(
+        &buffer[..len as usize],
+        format!("Invalid pool ID: {TEST_INVALID_ID}").as_bytes()
+    );
 }

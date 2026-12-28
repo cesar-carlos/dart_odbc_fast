@@ -5,11 +5,36 @@ import 'package:odbc_fast/domain/errors/odbc_error.dart';
 import 'package:odbc_fast/infrastructure/native/bindings/odbc_native.dart';
 import 'package:odbc_fast/infrastructure/native/errors/bulk_diagnostic.dart';
 import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
+import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
 import 'package:test/test.dart';
 
 import 'test_odbc_bindings.dart';
 
+class _RecoveryNative extends OdbcNative {
+  _RecoveryNative() : super.withBindings(TestOdbcBindings());
+  @override
+  int xaRecoverCount(int connectionId) => 2;
+  @override
+  ({int formatId, Uint8List gtrid, Uint8List bqual})? xaRecoverGet(int index) =>
+      index == 0
+          ? (formatId: 1, gtrid: Uint8List.fromList([1]), bqual: Uint8List(0))
+          : null;
+}
+
 void main() {
+  test('should_fail_recovery_when_a_counted_xid_cannot_be_read', () {
+    final native = _RecoveryNative();
+    addTearDown(native.dispose);
+    final connection = NativeOdbcConnection.testing(native);
+    NativeCallContext.capture(() {
+      expect(connection.xaRecover(7), isNull);
+      final error = NativeCallContext.takeFailure()!;
+      expect(error.details.operation, 'xaRecover');
+      expect(error.details.connectionId, '7');
+      expect(error.message, contains('1'));
+    });
+  });
+
   test('should_reject_truncated_bulk_reports_without_claiming_a_rollback', () {
     final bytes = Uint8List(21)
       ..[0] = 1

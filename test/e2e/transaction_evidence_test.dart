@@ -44,6 +44,7 @@ void main() {
             expect(
               result.exceptionOrNull(),
               isA<UnsupportedFeatureError>()
+                  .having((e) => e.code, 'code', OdbcErrorCode.unsupported)
                   .having((e) => e.sqlState, 'SQLSTATE', '0A000')
                   .having((e) => e.nativeCode, 'native code', 5001),
             );
@@ -57,6 +58,74 @@ void main() {
           final closed = await api.cancelStatement(owner, stmt);
           expect(closed.exceptionOrNull(), isA<ValidationError>());
         }
+      });
+
+      for (final asyncMode in [false, true]) {
+        test('should_keep_cancelled_identifier_error_async_$asyncMode',
+            () async {
+          final api = asyncMode ? service : locator.syncService;
+          (await api.initialize()).getOrThrow();
+          final owner =
+              (await api.connect(getTestEnv('ODBC_TEST_DSN')!)).getOrThrow().id;
+          addTearDown(() async => (await api.disconnect(owner)).getOrThrow());
+          for (final sql in [
+            'SELECT * FROM odbc_fast_531_missing',
+            'SELECT * FROM odbc_fast_531_cancelled_orders',
+          ]) {
+            final control = (await api.executeQuery(sql, connectionId: owner))
+                .exceptionOrNull()! as OdbcError;
+            expect(control.sqlState, isNotEmpty);
+            final events = await api.streamQuery(owner, sql).toList();
+            expect(events, hasLength(1));
+            final failure = events.single.exceptionOrNull()! as OdbcError;
+            expect(failure.sqlState, control.sqlState);
+            expect(failure.nativeCode, control.nativeCode);
+            expect(failure.code, isNot(OdbcErrorCode.cancelled));
+          }
+        });
+      }
+
+      test('should_isolate_driver_and_pool_failures_when_operations_alternate',
+          () async {
+        for (final api in [locator.syncService, service]) {
+          (await api.initialize()).getOrThrow();
+          for (final options in [
+            null,
+            const ConnectionOptions(loginTimeout: Duration(seconds: 1)),
+          ]) {
+            final connection = await api
+                .connect('Driver={Missing_531_Test_Driver};', options: options);
+            final error = connection.exceptionOrNull()! as OdbcError;
+            expect(error, isA<ConnectionError>());
+            expect(error.sqlState, isNotEmpty);
+          }
+          final first = await api.poolHealthCheck(87231);
+          final state = await api.poolGetState(87232);
+          final detail = await api.poolGetStateDetailed(87233);
+          for (final (failure, id) in [
+            (first.exceptionOrNull(), 87231),
+            (state.exceptionOrNull(), 87232),
+            (detail.exceptionOrNull(), 87233),
+          ]) {
+            final error = failure! as OdbcError;
+            expect(error.message, contains(id.toString()));
+            expect(error.code, OdbcErrorCode.connection);
+          }
+        }
+      });
+
+      test('should_keep_driver_fields_when_pool_health_query_fails', () async {
+        final dsn = getTestEnv('ODBC_TEST_DSN')!;
+        final pool = (await service.poolCreate(
+          '$dsn;Pool_Test_On_Checkout=false;'
+          'Pool_Health_Check_Query=SELECT * FROM odbc_fast_531_missing',
+          1,
+        ))
+            .getOrThrow();
+        addTearDown(() async => (await service.poolClose(pool)).getOrThrow());
+        final error = (await service.poolHealthCheck(pool)).exceptionOrNull()!
+            as OdbcError;
+        expect(error.sqlState, engine == 'postgres' ? '42P01' : '42S02');
       });
 
       // Requires a dedicated, disposable database with a table named

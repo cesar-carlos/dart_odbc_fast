@@ -9,6 +9,10 @@ on:
     branches: [main, master]
     paths:
       - "native/**"
+      - "test/e2e/transaction_evidence_test.dart"
+      - "lib/infrastructure/native/**"
+      - "lib/infrastructure/repositories/runners/**"
+      - "lib/domain/errors/**"
       - "docker/**"
       - ".github/workflows/e2e_multidb.yml"
       - "scripts/run_multidb_ci.py"
@@ -73,11 +77,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y unixodbc unixodbc-dev libclang-dev llvm odbc-postgresql
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
       - name: Run E2E (PostgreSQL)
         env:
           ENABLE_E2E_TESTS: "1"
           ODBC_TEST_DSN: "Driver={PostgreSQL Unicode};Server=localhost;Port=5432;Database=odbc_test;Uid=postgres;Pwd=postgres;"
-        run: python3 scripts/run_multidb_ci.py PostgreSQL
+          ODBC_E2E_TRANSACTION_EVIDENCE: postgres
+          ODBC_FAST_NATIVE_LIBRARY: ${{ github.workspace }}/native/target/debug/libodbc_engine.so
+        run: |
+          python3 scripts/run_multidb_ci.py PostgreSQL
+          cargo build --locked --manifest-path native/Cargo.toml -p odbc_engine
+          dart test -j 1 -r expanded test/e2e/transaction_evidence_test.dart | tee "$RUNNER_TEMP/diagnostics.log"
+          grep -Fq '+6: All tests passed!' "$RUNNER_TEMP/diagnostics.log"
 
   e2e-mysql:
     runs-on: ubuntu-latest
@@ -225,11 +237,19 @@ jobs:
             sleep 2
           done
           exit 1
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
       - name: Run E2E (SQL Server)
         env:
           ENABLE_E2E_TESTS: "1"
           ODBC_TEST_DSN: "Driver={ODBC Driver 18 for SQL Server};Server=localhost,1433;Database=master;UID=sa;PWD=OdbcTest123!;TrustServerCertificate=yes;Encrypt=no;"
-        run: python3 scripts/run_multidb_ci.py SqlServer
+          ODBC_E2E_TRANSACTION_EVIDENCE: mssql
+          ODBC_FAST_NATIVE_LIBRARY: ${{ github.workspace }}/native/target/debug/libodbc_engine.so
+        run: |
+          python3 scripts/run_multidb_ci.py SqlServer
+          cargo build --locked --manifest-path native/Cargo.toml -p odbc_engine
+          dart test -j 1 -r expanded test/e2e/transaction_evidence_test.dart | tee "$RUNNER_TEMP/diagnostics.log"
+          grep -Fq '+6: All tests passed!' "$RUNNER_TEMP/diagnostics.log"
       - name: Run BCP fallback E2E (sqlserver-bcp)
         env:
           ENABLE_E2E_TESTS: "1"

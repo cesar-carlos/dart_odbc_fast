@@ -151,7 +151,25 @@ class OdbcFfiDispatch {
   }) async {
     final context = NativeCallContext.current;
     final captured = NativeCallContext.takeFailure();
-    if (captured != null) return Failure(captured);
+    if (captured != null) {
+      // A worker may already have assigned the default query code before
+      // the operation-specific factory sees the driver fields.
+      if (captured is QueryError && captured.code == OdbcErrorCode.query) {
+        final classified = errorFactory(
+          message: captured.message,
+          sqlState: captured.sqlState,
+          nativeCode: captured.nativeCode,
+        );
+        if (classified is! QueryError) {
+          return Failure(
+            classified.withDetails(
+              captured.details.copyWith(code: classified.code),
+            ),
+          );
+        }
+      }
+      return Failure(captured);
+    }
     final fallback = fallbackMessage == null ||
             fallbackMessage.trim().isEmpty ||
             fallbackMessage == 'No error'

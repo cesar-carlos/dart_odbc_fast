@@ -172,7 +172,10 @@ pub fn call_int_assert_unwind_safe<F>(f: F) -> c_int
 where
     F: FnOnce() -> c_int,
 {
-    match catch_unwind(AssertUnwindSafe(f)) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        super::state::begin_call();
+        f()
+    })) {
         Ok(v) => v,
         Err(payload) => {
             log_panic_payload("FFI call_int (assert)", &payload);
@@ -189,7 +192,10 @@ where
     F: FnOnce() -> U,
     U: FromZero,
 {
-    match catch_unwind(AssertUnwindSafe(f)) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        super::state::begin_call();
+        f()
+    })) {
         Ok(v) => v,
         Err(payload) => {
             log_panic_payload("FFI call_id (assert)", &payload);
@@ -203,7 +209,10 @@ pub fn call_ptr_assert_unwind_safe<F, T>(f: F) -> *mut T
 where
     F: FnOnce() -> *mut T,
 {
-    match catch_unwind(AssertUnwindSafe(f)) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        super::state::begin_call();
+        f()
+    })) {
         Ok(p) => p,
         Err(payload) => {
             log_panic_payload("FFI call_ptr (assert)", &payload);

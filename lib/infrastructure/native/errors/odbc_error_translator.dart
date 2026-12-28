@@ -15,3 +15,21 @@ OdbcError translateOdbcError(
       operation: operation,
       stackTrace: stackTrace,
     );
+
+/// Keep the existing QueryError contract for metadata consumers while
+/// distinguishing malformed payloads from driver failures.
+QueryError metadataProtocolError(
+  String operation,
+  String message, {
+  FormatException? cause,
+  StackTrace? stackTrace,
+}) =>
+    QueryError(
+      message: message,
+      details: OdbcErrorDetails(
+        operation: operation,
+        code: OdbcErrorCode.protocol,
+        cause: cause ?? FormatException(message),
+        stackTrace: stackTrace ?? StackTrace.current,
+      ),
+    );

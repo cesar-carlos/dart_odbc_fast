@@ -158,14 +158,22 @@ class OdbcAdminRunner implements QueryDescriptionRepository {
 
       final decoded = _decodeJsonMap(payload);
       if (decoded == null) {
-        return const Failure<Map<String, Object?>, OdbcError>(
-          QueryError(message: 'Invalid driver capabilities payload format'),
+        return Failure<Map<String, Object?>, OdbcError>(
+          metadataProtocolError(
+            'getDriverCapabilities',
+            'Invalid driver capabilities payload format',
+          ),
         );
       }
       return Success(decoded);
-    } on FormatException catch (e) {
+    } on FormatException catch (e, st) {
       return Failure<Map<String, Object?>, OdbcError>(
-        QueryError(message: 'Invalid driver capabilities JSON: ${e.message}'),
+        metadataProtocolError(
+          'getDriverCapabilities',
+          'Invalid driver capabilities JSON: ${e.message}',
+          cause: e,
+          stackTrace: st,
+        ),
       );
     } on Exception catch (e, st) {
       return Failure<Map<String, Object?>, OdbcError>(
@@ -239,13 +247,10 @@ class OdbcAdminRunner implements QueryDescriptionRepository {
   static Result<List<PreparedColumnMetadata>> decodeDescription(
     String payload,
   ) {
-    const failure = Failure<List<PreparedColumnMetadata>, QueryError>(
-      QueryError(message: 'Invalid prepared metadata'),
-    );
     try {
       final Object? value = jsonDecode(payload);
       if (value is! List<Object?> || value.isEmpty || value.length > 0x7fff) {
-        return failure;
+        throw const FormatException('Invalid prepared metadata');
       }
       final columns = <PreparedColumnMetadata>[];
       for (final item in value) {
@@ -278,12 +283,19 @@ class OdbcAdminRunner implements QueryDescriptionRepository {
             ),
           );
         } else {
-          return failure;
+          throw const FormatException('Invalid prepared metadata');
         }
       }
       return Success(List<PreparedColumnMetadata>.unmodifiable(columns));
-    } on FormatException {
-      return failure;
+    } on FormatException catch (error, stack) {
+      return Failure(
+        metadataProtocolError(
+          'describeQuery',
+          'Invalid prepared metadata',
+          cause: error,
+          stackTrace: stack,
+        ),
+      );
     }
   }
 
@@ -314,14 +326,22 @@ class OdbcAdminRunner implements QueryDescriptionRepository {
 
       final decoded = _decodeJsonMap(payload);
       if (decoded == null) {
-        return const Failure<DbmsInfo, OdbcError>(
-          QueryError(message: 'Invalid connection DBMS info payload format'),
+        return Failure<DbmsInfo, OdbcError>(
+          metadataProtocolError(
+            'getConnectionDbmsInfo',
+            'Invalid connection DBMS info payload format',
+          ),
         );
       }
       return Success(DriverCapabilitiesMapper.dbmsInfoFromJson(decoded));
-    } on FormatException catch (e) {
+    } on FormatException catch (e, st) {
       return Failure<DbmsInfo, OdbcError>(
-        QueryError(message: 'Invalid connection DBMS info JSON: ${e.message}'),
+        metadataProtocolError(
+          'getConnectionDbmsInfo',
+          'Invalid connection DBMS info JSON: ${e.message}',
+          cause: e,
+          stackTrace: st,
+        ),
       );
     } on Exception catch (e, st) {
       return Failure<DbmsInfo, OdbcError>(
@@ -396,14 +416,22 @@ class OdbcAdminRunner implements QueryDescriptionRepository {
       }
       final decoded = _decodeJsonMap(payload);
       if (decoded == null) {
-        return const Failure<Map<String, Object?>, OdbcError>(
-          QueryError(message: 'Invalid audit status payload format'),
+        return Failure<Map<String, Object?>, OdbcError>(
+          metadataProtocolError(
+            'getAuditStatus',
+            'Invalid audit status payload format',
+          ),
         );
       }
       return Success(decoded);
-    } on FormatException catch (e) {
+    } on FormatException catch (e, st) {
       return Failure<Map<String, Object?>, OdbcError>(
-        QueryError(message: 'Invalid audit status JSON: ${e.message}'),
+        metadataProtocolError(
+          'getAuditStatus',
+          'Invalid audit status JSON: ${e.message}',
+          cause: e,
+          stackTrace: st,
+        ),
       );
     } on Exception catch (e, st) {
       return Failure<Map<String, Object?>, OdbcError>(
@@ -433,14 +461,22 @@ class OdbcAdminRunner implements QueryDescriptionRepository {
       }
       final decoded = _decodeJsonMapList(payload);
       if (decoded == null) {
-        return const Failure<List<Map<String, Object?>>, OdbcError>(
-          QueryError(message: 'Invalid audit events payload format'),
+        return Failure<List<Map<String, Object?>>, OdbcError>(
+          metadataProtocolError(
+            'getAuditEvents',
+            'Invalid audit events payload format',
+          ),
         );
       }
       return Success(decoded);
-    } on FormatException catch (e) {
+    } on FormatException catch (e, st) {
       return Failure<List<Map<String, Object?>>, OdbcError>(
-        QueryError(message: 'Invalid audit events JSON: ${e.message}'),
+        metadataProtocolError(
+          'getAuditEvents',
+          'Invalid audit events JSON: ${e.message}',
+          cause: e,
+          stackTrace: st,
+        ),
       );
     } on Exception catch (e, st) {
       return Failure<List<Map<String, Object?>>, OdbcError>(
@@ -552,15 +588,23 @@ class OdbcAdminRunner implements QueryDescriptionRepository {
 
       final decoded = _decodeJsonMap(payload);
       if (decoded == null) {
-        return const Failure<Map<String, Object?>, OdbcError>(
-          QueryError(message: 'Invalid metadata cache stats payload format'),
+        return Failure<Map<String, Object?>, OdbcError>(
+          metadataProtocolError(
+            'metadataCacheStats',
+            'Invalid metadata cache stats payload format',
+          ),
         );
       }
 
       return Success(decoded);
-    } on FormatException catch (e) {
+    } on FormatException catch (e, st) {
       return Failure<Map<String, Object?>, OdbcError>(
-        QueryError(message: 'Invalid metadata cache stats JSON: ${e.message}'),
+        metadataProtocolError(
+          'metadataCacheStats',
+          'Invalid metadata cache stats JSON: ${e.message}',
+          cause: e,
+          stackTrace: st,
+        ),
       );
     } on Exception catch (e, st) {
       return Failure<Map<String, Object?>, OdbcError>(

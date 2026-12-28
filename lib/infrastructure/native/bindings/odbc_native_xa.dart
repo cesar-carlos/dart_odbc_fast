@@ -92,7 +92,22 @@ mixin _OdbcNativeXa on _OdbcNativeState {
         64,
         outBqualLen,
       );
-      if (rc != 0) return null;
+      if (rc != 0 ||
+          outGtridLen.value == 0 ||
+          outGtridLen.value > 64 ||
+          outBqualLen.value > 64) {
+        NativeCallContext.record(
+          MalformedPayloadError(
+            message:
+                'Invalid XA recovery response at index $index (status $rc)',
+            details: OdbcErrorDetails(
+              operation: 'xaRecoverGet',
+              stackTrace: StackTrace.current,
+            ),
+          ),
+        );
+        return null;
+      }
       final formatId = outFormatId.value;
       final gtridLen = outGtridLen.value;
       final bqualLen = outBqualLen.value;

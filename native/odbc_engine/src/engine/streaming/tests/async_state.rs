@@ -50,7 +50,9 @@ fn test_async_streaming_state_takes_whole_batch_when_chunk_fits() {
 #[test]
 fn test_async_streaming_state_poll_error() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("async test error".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "async test error".to_string(),
+    )));
     drop(tx);
 
     let mut state = AsyncStreamingState::from_receiver(rx, 8);
@@ -151,14 +153,16 @@ fn test_async_copy_fills_out_buffer_even_when_larger_than_chunk_size() {
     assert_eq!(&out[..5], &[1, 2, 3, 4, 5]);
 }
 #[test]
-fn test_async_poll_disconnected_marks_done_before_blocking_fetch() {
+fn test_async_poll_reports_worker_disconnect_before_blocking_fetch() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
     drop(tx);
 
     let mut state = AsyncStreamingState::from_receiver(rx, 4);
-    // Non-blocking poll treats disconnect as a clean Done (no WorkerCrashed).
-    assert_eq!(state.poll_status(), AsyncStreamStatus::Done);
-    assert_eq!(state.fetch_next_chunk().unwrap(), None);
+    assert_eq!(state.poll_status(), AsyncStreamStatus::Error);
+    assert!(matches!(
+        state.fetch_next_chunk(),
+        Err(OdbcError::WorkerCrashed(_))
+    ));
 }
 #[test]
 fn test_async_fetch_without_prior_poll_surfaces_worker_crashed_on_disconnect() {
@@ -172,7 +176,9 @@ fn test_async_fetch_without_prior_poll_surfaces_worker_crashed_on_disconnect() {
 #[test]
 fn test_async_copy_sticky_stream_error() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("async copy sticky".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "async copy sticky".to_string(),
+    )));
     drop(tx);
 
     let mut state = AsyncStreamingState::from_receiver(rx, 4);
@@ -205,7 +211,9 @@ fn test_async_poll_ready_when_offset_mid_batch() {
 #[test]
 fn test_async_fetch_sticky_error_without_poll() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("fetch sticky".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "fetch sticky".to_string(),
+    )));
     drop(tx);
 
     let mut state = AsyncStreamingState::from_receiver(rx, 4);
@@ -218,7 +226,9 @@ fn test_async_fetch_sticky_error_without_poll() {
 #[test]
 fn test_async_poll_error_stays_error_on_repeat() {
     let (tx, rx) = mpsc::sync_channel::<BatchedMessage>(1);
-    let _ = tx.send(BatchedMessage::Error("poll sticky".to_string()));
+    let _ = tx.send(BatchedMessage::Error(OdbcError::InternalError(
+        "poll sticky".to_string(),
+    )));
     drop(tx);
 
     let mut state = AsyncStreamingState::from_receiver(rx, 4);
@@ -237,7 +247,7 @@ fn test_async_copy_worker_crashed_is_sticky() {
     let e1 = state.copy_next_chunk(&mut out).unwrap_err();
     let e2 = state.copy_next_chunk(&mut out).unwrap_err();
     assert!(matches!(e1, OdbcError::WorkerCrashed(_)));
-    assert!(matches!(e2, OdbcError::InternalError(_)));
+    assert!(matches!(e2, OdbcError::WorkerCrashed(_)));
 }
 #[test]
 fn test_async_stream_status_variants_are_distinct() {

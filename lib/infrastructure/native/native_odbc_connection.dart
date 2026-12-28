@@ -118,7 +118,9 @@ abstract class _NativeOdbcState {
         ),
       );
     }
-    if (operation == 'connect' || operation == 'connectWithTimeout') {
+    if (operation == 'connect' ||
+        operation == 'connectWithTimeout' ||
+        operation.startsWith('pool')) {
       error = ConnectionError(
         message: error.message,
         sqlState: error.sqlState,

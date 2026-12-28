@@ -38,6 +38,28 @@ class _FakeSyncNative extends NativeOdbcConnection {
 }
 
 void main() {
+  test('should_apply_bulk_classification_when_worker_captured_a_query_error',
+      () async {
+    final ffi = OdbcFfiDispatch(SyncBackend(_FakeSyncNative()));
+    const query = QueryError(
+      message: 'not available',
+      sqlState: 'HYC00',
+      nativeCode: 123,
+      details: OdbcErrorDetails(code: OdbcErrorCode.query, requestId: 12),
+    );
+    await NativeCallContext.capture(() async {
+      NativeCallContext.record(query);
+      final failure = await ffi.convertNativeErrorToFailure<int>(
+        errorFactory: odbcBulkErrorFactory,
+      );
+      final error = failure.exceptionOrNull();
+      expect(error, isA<UnsupportedFeatureError>());
+      expect(error.code, OdbcErrorCode.unsupported);
+      expect(error.details.requestId, 12);
+      expect(error.nativeCode, 123);
+    });
+  });
+
   group('OdbcFfiDispatch', () {
     test('should_identify_missing_worker_evidence_without_using_stale_codes',
         () async {
