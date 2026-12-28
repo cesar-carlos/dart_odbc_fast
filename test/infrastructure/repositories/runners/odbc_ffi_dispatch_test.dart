@@ -3,6 +3,7 @@ library;
 
 import 'package:odbc_fast/domain/entities/pool_options.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
 import 'package:odbc_fast/infrastructure/native/errors/structured_error.dart';
 import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/native/odbc_backend.dart';
@@ -38,6 +39,29 @@ class _FakeSyncNative extends NativeOdbcConnection {
 
 void main() {
   group('OdbcFfiDispatch', () {
+    test('should_identify_missing_worker_evidence_without_using_stale_codes',
+        () async {
+      final native = FakeAsyncNativeForRepositoryErrors()
+        ..globalStructuredError = const StructuredError(
+          sqlState: [72, 89, 48, 48, 48],
+          nativeCode: 500,
+          message: 'unrelated',
+        );
+      final dispatch = OdbcFfiDispatch(AsyncBackend(native));
+      await NativeCallContext.capture(() async {
+        NativeCallContext.current!.receivedResponse = true;
+        final failure = await dispatch.convertNativeErrorToFailure<int>(
+          errorFactory: odbcQueryErrorFactory,
+          nativeConnectionId: 7,
+          fallbackMessage: 'Failed to obtain metrics',
+        );
+        final error = failure.exceptionOrNull() as QueryError;
+        expect(error.sqlState, isNull);
+        expect(error.details.connectionId, '7');
+        expect(error.details.cause, isA<StateError>());
+        expect(error.details.stackTrace, isNotNull);
+      });
+    });
     test('runBoolFfi returns Success when sync backend returns true', () async {
       final dispatch = OdbcFfiDispatch(SyncBackend(_FakeSyncNative()));
       final result = await dispatch.runBoolFfi(

@@ -6,7 +6,7 @@
 
 `odbc_fast` is an ODBC data access package for Dart backed by an in-repo Rust engine over `dart:ffi`.
 
-Current package version: **5.2.0**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
+Current package version: **5.3.0**. See the [changelog](CHANGELOG.md) for release history and [4.x migration notes](CHANGELOG.md#500---2026-10-03).
 
 ## Installation
 
@@ -14,7 +14,7 @@ Use a Dart 3 SDK with build hook support. Install the ODBC driver for your datab
 
 ```yaml
 dependencies:
-  odbc_fast: ^5.2.0
+  odbc_fast: ^5.3.0
 ```
 
 Run `dart pub get`. Application code imports `package:odbc_fast/odbc_fast.dart`. For direct FFI access, use `package:odbc_fast/odbc_fast_native.dart`.
@@ -132,6 +132,28 @@ outside SQL parameter values. Runnable version:
 The [performance guide](doc/PERFORMANCE.md) explains fetch sizes, worker profiles and how to measure the path your application actually uses.
 
 ## Transactions and recovery
+
+Use `OdbcError.userMessage` for display. Inspect `code`, `sqlState`,
+`nativeCode` and `details.secondaryErrors` for diagnostics. Driver messages
+and causes can contain sensitive data. With a 5.3.0 engine, parallel bulk
+inserts can return `BulkPartialFailureError`. Its `rowsInsertedBeforeFailure`
+counts confirmed rows from successful chunks regardless of completion order.
+Failed chunks may also have written rows. Reconcile with the database before
+retrying. Older libraries provide only the legacy diagnostic.
+
+For buffered DML results from `executeQueryMultiFull` or
+`executeQueryMultiParamValues`, inspect each count item before committing.
+`item.knownRowCount` is nullable. `item.rowCountStatus` distinguishes
+`known`, `suppressed` (SQL Server NOCOUNT) and `unavailable`. A result set
+has no count status. Legacy `rowCounts` remains unchanged, including zeros
+when a count was suppressed. Older engines cannot verify zero. Triggers can
+produce extra counts, so avoid summing them to infer a single write's effect.
+
+The updated PostgreSQL engine verifies `TransactionAccessMode.readOnly` at
+begin time. Older engines may accept the hint without enforcing it. SQL Server
+continues to treat it as a no-op. Use database permissions for access control.
+`cancelStatement` reports an unsupported feature. Set a prepared statement
+timeout when the driver supports one.
 
 Use the [transaction helper](example/run_in_transaction_demo.dart) for local transactions. For distributed transactions, check the driver's [XA capabilities](doc/CAPABILITIES_v3.md) before using `runInXaTransaction`. [XA example](example/xa_2pc_demo.dart)
 

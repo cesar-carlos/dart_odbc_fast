@@ -28,9 +28,16 @@ class OdbcBindings extends _OdbcBindingsState
         _OdbcBindingsTransaction,
         _OdbcBindingsXa,
         _OdbcBindingsPool {
-  OdbcBindings(super._dylib) {
+  OdbcBindings(
+    super._dylib, {
+    bool enableCountEvidence = true,
+    bool enableBulkDiagnostics = true,
+  }) {
     _bindConnection();
-    _bindQuery();
+    _bindQuery(
+      enableCountEvidence: enableCountEvidence,
+      enableBulkDiagnostics: enableBulkDiagnostics,
+    );
     _bindStream();
     _bindTransaction();
     _bindXa();
@@ -44,6 +51,12 @@ typedef _Post = ffi.Pointer<
 
 /// Optional entrypoints are resolved on the same handle as the query.
 extension EngineFeatures on OdbcBindings {
+  /// Single-shot bulk insert with a caller-owned diagnostic buffer.
+  NativeParallelBulk? get parallelWithDiagnostics => _parallelDiagnostics;
+
+  /// Optional buffered multi-result call with per-item count evidence.
+  NativeCountQuery? get multiWithCounts => _countQuery;
+
   bool subscribe(int request, int port) {
     if (!_dylib.providesSymbol('odbc_async_subscribe')) return false;
     final register = _dylib

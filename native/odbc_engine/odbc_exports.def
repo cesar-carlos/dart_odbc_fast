@@ -67,6 +67,7 @@ odbc_exec_query_multi
 odbc_exec_query_multi_fetch
 odbc_exec_query_multi_params
 odbc_exec_query_multi_params_fetch
+odbc_exec_query_multi_counts_v1
 odbc_catalog_tables
 odbc_catalog_columns
 odbc_catalog_type_info
@@ -90,6 +91,7 @@ odbc_pool_set_size
 odbc_pool_close
 odbc_bulk_insert_array
 odbc_bulk_insert_parallel
+odbc_bulk_insert_parallel_v2
 odbc_detect_driver
 odbc_get_driver_capabilities
 odbc_get_connection_dbms_info

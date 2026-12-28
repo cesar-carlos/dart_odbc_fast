@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:odbc_fast/domain/entities/query_result_multi.dart'
+    show RowCountStatus;
 import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol.dart'
     show BinaryProtocolParser, ParsedRowBuffer;
 import 'package:odbc_fast/infrastructure/native/protocol/param_value.dart'
@@ -68,7 +70,10 @@ final class MultiResultItemResultSet extends MultiResultItem {
 
 /// A `MultiResultItem` carrying an `INSERT`/`UPDATE`/`DELETE` row count.
 final class MultiResultItemRowCount extends MultiResultItem {
-  const MultiResultItemRowCount(this.value) : super._();
+  const MultiResultItemRowCount(this.value, {this.status}) : super._();
+
+  /// Present only for the count-aware MULT extension.
+  final RowCountStatus? status;
   final int value;
 }
 
@@ -82,7 +87,7 @@ final class MultiResultItemRowCount extends MultiResultItem {
 /// ```text
 /// [magic: u32 LE = 0x4D554C54 ("MULT")]
 /// [version: u16 LE = 2]
-/// [reserved: u16 = 0]
+/// [extension: u16 = 0 (legacy) or 1 (count evidence)]
 /// [count: u32 LE]
 /// for each item:
 ///   [tag: u8] (0 = ResultSet, 1 = RowCount)
@@ -237,6 +242,7 @@ class MultiResultParser {
       byteData,
       _headerV2Len,
       itemCount,
+      countEvidence: byteData.getUint16(6, _littleEndian) == 1,
       lazyStrings: lazyStrings,
     );
   }
@@ -246,6 +252,7 @@ class MultiResultParser {
     ByteData byteData,
     int initialOffset,
     int itemCount, {
+    bool countEvidence = false,
     bool lazyStrings = false,
   }) {
     final items = <MultiResultItem>[];
@@ -299,7 +306,23 @@ class MultiResultParser {
             );
           }
           final rowCount = byteData.getInt64(offset, _littleEndian);
-          items.add(MultiResultItemRowCount(rowCount));
+          if (!countEvidence) {
+            items.add(MultiResultItemRowCount(rowCount));
+          } else {
+            // Only the negotiated entrypoint emits these sentinels.
+            final status = switch (rowCount) {
+              -2 => RowCountStatus.suppressed,
+              -3 || -1 => RowCountStatus.unavailable,
+              >= 0 => RowCountStatus.known,
+              _ => throw const FormatException('Invalid count evidence'),
+            };
+            items.add(
+              MultiResultItemRowCount(
+                rowCount == -2 || rowCount == -3 ? 0 : rowCount,
+                status: status,
+              ),
+            );
+          }
       }
 
       offset += length;

@@ -57,7 +57,8 @@ fn test_ffi_clear_all_statements() {
         state::insert_statement(1001, StatementHandle::new(1, "SELECT 1".to_string(), 0));
         state::insert_statement(1002, StatementHandle::new(1, "SELECT 2".to_string(), 0));
         assert!(
-            state::contains_statement(1001) && state::contains_statement(1002),
+            state::statement_connection_id(1001) == Some(1)
+                && state::statement_connection_id(1002) == Some(1),
             "Test setup should create statements"
         );
 

@@ -184,9 +184,20 @@ impl QueryPipeline {
         params: &[crate::protocol::ParamValue],
         fetch_size: Option<u32>,
     ) -> Result<Vec<u8>> {
+        self.execute_multi_buffered(conn, sql, params, fetch_size, false)
+    }
+
+    pub(crate) fn execute_multi_buffered(
+        &self,
+        conn: &Connection<'static>,
+        sql: &str,
+        params: &[ParamValue],
+        fetch_size: Option<u32>,
+        counts: bool,
+    ) -> Result<Vec<u8>> {
         validate_sql_not_empty(sql)?;
         self.execution_engine
-            .execute_multi_result_with_params_and_fetch(conn, sql, params, fetch_size)
+            .execute_multi_buffered(conn, sql, params, fetch_size, counts)
     }
 
     pub fn get_metrics(&self) -> Arc<Metrics> {

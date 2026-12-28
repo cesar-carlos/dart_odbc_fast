@@ -5,7 +5,34 @@ Versions: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
-## [Unreleased]
+## [5.3.0] - 2026-12-28
+
+### Added
+
+- Parallel inserts now report confirmed rows, failed chunk counts and driver
+  diagnostics through `BulkPartialFailureError` with the optional native
+  `odbc_bulk_insert_parallel_v2` entrypoint. Older engines retain their
+  original behavior. No write is repeated to collect diagnostics.
+- Buffered multi-result items expose `rowCountStatus` and `knownRowCount`.
+  SQL Server NOCOUNT suppression is distinct from a confirmed zero. Existing
+  `rowCounts` values are preserved. The new native entrypoint is optional.
+  Ambiguous zeros from older engines are reported as unavailable.
+
+### Fixed
+
+- Invalid version and pool responses retain the decoding cause and stack.
+  Workers preserve diagnostics for version, metrics and cache requests.
+- If a connection closes during preparation, failed statement cleanup is
+  retained as a secondary error alongside the original validation error.
+- Per-chunk Rust transactions discard connections after uncertain completion
+  or failed cleanup and retain confirmed counts after a successful commit.
+- Rust classifies ODBC timeouts by SQLSTATE HYT00/HYT01 instead of free text.
+- PostgreSQL now applies isolation and read-only access in one transaction
+  statement and verifies the effective mode before returning the transaction.
+  This prevents psqlODBC statement savepoints from undoing read-only access.
+- Asynchronous prepared statement cancellation now preserves the unsupported
+  feature diagnostic (SQLSTATE `0A000`, native code `5001`) like the sync API.
+  This does not add native statement interruption.
 
 ## [5.2.0] - 2026-12-27
 

@@ -78,8 +78,11 @@ pub(crate) fn get_statement_snapshot(stmt_id: u32) -> Option<(u32, String, Optio
     })
 }
 
-pub(crate) fn contains_statement(stmt_id: u32) -> bool {
-    try_lock_statement_maps().is_some_and(|maps| maps.statements.contains_key(&stmt_id))
+pub(crate) fn statement_connection_id(stmt_id: u32) -> Option<u32> {
+    try_lock_statement_maps()?
+        .statements
+        .get(&stmt_id)
+        .map(StatementHandle::conn_id)
 }
 
 pub(crate) fn remove_statement(stmt_id: u32) -> Option<StatementHandle> {

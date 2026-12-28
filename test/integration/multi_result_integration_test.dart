@@ -1,9 +1,56 @@
 import 'dart:typed_data';
 
+import 'package:odbc_fast/domain/entities/query_result_multi.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/multi_result_parser.dart';
+import 'package:odbc_fast/infrastructure/repositories/runners/odbc_result_parser.dart';
 import 'package:test/test.dart';
 
+QueryResultMulti _counts(List<int> values, {bool legacy = false}) {
+  final data = ByteData(12 + 13 * values.length)
+    ..setUint32(0, multiResultMagic, Endian.little)
+    ..setUint16(4, multiResultVersionV2, Endian.little)
+    ..setUint16(6, legacy ? 0 : 1, Endian.little)
+    ..setUint32(8, values.length, Endian.little);
+  for (var i = 0; i < values.length; ++i) {
+    final offset = 12 + 13 * i;
+    data
+      ..setUint8(offset, MultiResultParser.tagRowCount)
+      ..setUint32(offset + 1, 8, Endian.little)
+      ..setInt64(offset + 5, values[i], Endian.little);
+  }
+  return const OdbcResultParser().toQueryResultMulti(
+    MultiResultParser.parse(data.buffer.asUint8List()),
+  );
+}
+
 void main() {
+  test('should_preserve_counts_and_distinguish_missing_evidence', () {
+    final result = _counts([0, -2, 4, -3, -1]);
+    expect(result.rowCounts, [0, 0, 4, 0, -1]);
+    expect(
+      result.items.map((item) => item.knownRowCount),
+      [0, null, 4, null, null],
+    );
+    expect(result.items.map((item) => item.rowCountStatus), [
+      RowCountStatus.known,
+      RowCountStatus.suppressed,
+      RowCountStatus.known,
+      RowCountStatus.unavailable,
+      RowCountStatus.unavailable,
+    ]);
+  });
+
+  test('should_treat_legacy_zero_as_unverified', () {
+    final legacy = _counts([0, 7, -2], legacy: true);
+    expect(legacy.rowCounts, [0, 7, -2]);
+    expect(legacy.items.map((item) => item.knownRowCount), [null, 7, null]);
+    expect(legacy.items.first.rowCountStatus, RowCountStatus.unavailable);
+  });
+
+  test('should_reject_invalid_count_evidence', () {
+    expect(() => _counts([-4]), throwsFormatException);
+  });
+
   group('MultiResultParser', () {
     test('parse should decode a single result set', () {
       final buffer = _createSingleResultSetBuffer();

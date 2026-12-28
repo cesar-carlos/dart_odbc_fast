@@ -13,7 +13,7 @@
 /// ```dart
 /// final txnId = await service.beginTransaction(
 ///   connectionId,
-///   IsolationLevel.repeatableRead,
+///   isolationLevel: IsolationLevel.repeatableRead,
 ///   savepointDialect: SavepointDialect.auto,
 ///   accessMode: TransactionAccessMode.readOnly,
 /// );
@@ -30,7 +30,9 @@ enum TransactionAccessMode {
   /// read path.
   ///
   /// **Engine matrix**:
-  /// - PostgreSQL, MySQL, MariaDB, DB2, Oracle: emits
+  /// - PostgreSQL combines isolation and access mode, then verifies it.
+  ///   Older engines may accept the hint without enforcing it.
+  /// - MySQL, MariaDB, DB2, Oracle: emits
   ///   `SET TRANSACTION READ ONLY`.
   /// - SQL Server, SQLite, Snowflake, others: silent no-op (logged at
   ///   debug); enforce with explicit `DENY` grants instead.

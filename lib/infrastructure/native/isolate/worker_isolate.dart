@@ -252,6 +252,11 @@ void _sendWorkerResponse(
         BoolResponse(:final value) =>
           request is! SupportsDescribeQueryRequest && !value,
         InitializeResponse(:final success) => !success,
+        VersionResponse(:final api, :final abi) => api.isEmpty && abi.isEmpty,
+        MetricsResponse(:final error) ||
+        CacheMetricsResponse(:final error) ||
+        ClearCacheResponse(:final error) =>
+          error != null,
         ConnectResponse(:final connectionId) => connectionId == 0,
         IntResponse(:final value) => switch (request) {
             XaIdRequest() => value != 0,
@@ -291,6 +296,9 @@ void _sendWorkerResponse(
     ConnectResponse(:final error) ||
     StreamFetchResponse(:final error) ||
     StreamPollFetchResponse(:final error) ||
+    MetricsResponse(:final error) ||
+    CacheMetricsResponse(:final error) ||
+    ClearCacheResponse(:final error) ||
     AuditPayloadResponse(:final error) =>
       error,
     _ => null,

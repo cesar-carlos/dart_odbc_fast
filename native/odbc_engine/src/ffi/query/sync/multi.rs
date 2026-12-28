@@ -75,6 +75,7 @@ fn exec_query_multi_ffi(
             None
         } else {
             Some(state::PendingResultKey::ExecQueryMulti {
+                counts: false,
                 conn_id,
                 sql_hash: state::hash_bytes(sql_str.as_bytes()),
             })
@@ -139,6 +140,7 @@ fn exec_query_multi_ffi(
                     out_written,
                     || {
                         pending_key.unwrap_or_else(|| state::PendingResultKey::ExecQueryMulti {
+                            counts: false,
                             conn_id,
                             sql_hash: state::hash_bytes(sql_str.as_bytes()),
                         })
@@ -182,6 +184,7 @@ pub extern "C" fn odbc_exec_query_multi_params(
     out_written: *mut c_uint,
 ) -> c_int {
     exec_query_multi_params_ffi(
+        false,
         conn_id,
         sql,
         params_buffer,
@@ -206,6 +209,35 @@ pub extern "C" fn odbc_exec_query_multi_params_fetch(
     out_written: *mut c_uint,
 ) -> c_int {
     exec_query_multi_params_ffi(
+        false,
+        conn_id,
+        sql,
+        params_buffer,
+        params_len,
+        crate::engine::core::execution::result_encoding::fetch_size_from_wire(fetch_size),
+        out_buffer,
+        buffer_len,
+        out_written,
+    )
+}
+
+/// Buffered MULT with per-item count evidence. Arguments and retry contract
+/// match odbc_exec_query_multi_params_fetch. Reserved u16 = 1. Row counts
+/// -2 (suppressed) and -3 (unavailable) project to zero for legacy callers.
+/// Negative SQLMoreResults counts retain their original unavailable value.
+#[no_mangle]
+pub extern "C" fn odbc_exec_query_multi_counts_v1(
+    conn_id: c_uint,
+    sql: *const c_char,
+    params_buffer: *const u8,
+    params_len: c_uint,
+    fetch_size: c_uint,
+    out_buffer: *mut u8,
+    buffer_len: c_uint,
+    out_written: *mut c_uint,
+) -> c_int {
+    exec_query_multi_params_ffi(
+        true,
         conn_id,
         sql,
         params_buffer,
@@ -222,6 +254,7 @@ pub extern "C" fn odbc_exec_query_multi_params_fetch(
     reason = "Private adapter mirrors the fixed FFI argument list"
 )]
 fn exec_query_multi_params_ffi(
+    counts: bool,
     conn_id: c_uint,
     sql: *const c_char,
     params_buffer: *const u8,
@@ -304,6 +337,7 @@ fn exec_query_multi_params_ffi(
             None
         } else {
             Some(state::PendingResultKey::ExecQueryMulti {
+                counts,
                 conn_id,
                 sql_hash: state::hash_bytes(sql_str.as_bytes()),
             })
@@ -346,12 +380,14 @@ fn exec_query_multi_params_ffi(
                 };
                 let _numeric = conn_guard.numeric_scope();
                 conn_guard.checked_connection().and_then(|conn| {
-                    execute_multi_result_with_params_and_fetch(conn, sql_str, &params, fetch_size)
+                    crate::engine::core::shared_row_major_pipeline()
+                        .execute_multi_buffered(conn, sql_str, &params, fetch_size, counts)
                 })
             }
             RunnableConnection::Pooled { pooled, .. } => match pooled.lock() {
                 Ok(conn_guard) => conn_guard.checked_connection().and_then(|conn| {
-                    execute_multi_result_with_params_and_fetch(conn, sql_str, &params, fetch_size)
+                    crate::engine::core::shared_row_major_pipeline()
+                        .execute_multi_buffered(conn, sql_str, &params, fetch_size, counts)
                 }),
                 Err(_) => Err(OdbcError::InternalError(
                     "Failed to lock pooled connection".to_string(),
@@ -368,6 +404,7 @@ fn exec_query_multi_params_ffi(
                     out_written,
                     || {
                         pending_key.unwrap_or_else(|| state::PendingResultKey::ExecQueryMulti {
+                            counts,
                             conn_id,
                             sql_hash: state::hash_bytes(sql_str.as_bytes()),
                         })

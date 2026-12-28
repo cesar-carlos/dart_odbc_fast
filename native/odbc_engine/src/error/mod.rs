@@ -148,9 +148,10 @@ impl OdbcError {
 
     pub fn is_retryable(&self) -> bool {
         match self {
-            OdbcError::Structured { sqlstate, .. } => sqlstate[0] == b'0' && sqlstate[1] == b'8',
+            OdbcError::Structured { sqlstate, .. } => {
+                sqlstate.starts_with(b"08") || matches!(sqlstate, b"HYT00" | b"HYT01")
+            }
             OdbcError::PoolError(_) => true,
-            OdbcError::InternalError(msg) => msg.contains("timeout") || msg.contains("Timeout"),
             _ => false,
         }
     }
@@ -418,6 +419,19 @@ mod tests {
     }
 
     #[test]
+    fn should_classify_timeout_only_by_state() {
+        assert!(!OdbcError::InternalError("not a timeout".into()).is_retryable());
+        for sqlstate in [*b"HYT00", *b"HYT01"] {
+            assert!(OdbcError::Structured {
+                sqlstate,
+                native_code: 0,
+                message: "driver".into()
+            }
+            .is_retryable());
+        }
+    }
+
+    #[test]
     fn test_is_retryable() {
         let conn_error = OdbcError::Structured {
             sqlstate: [b'0', b'8', b'0', b'0', b'1'],
@@ -432,13 +446,21 @@ mod tests {
         let pool_error = OdbcError::PoolError("Pool exhausted".to_string());
         assert!(pool_error.is_retryable(), "Pool errors should be retryable");
 
-        let timeout_error = OdbcError::InternalError("Query timeout".to_string());
+        let timeout_error = OdbcError::Structured {
+            sqlstate: *b"HYT00",
+            native_code: 0,
+            message: "Query timeout".into(),
+        };
         assert!(
             timeout_error.is_retryable(),
             "Timeout errors should be retryable"
         );
 
-        let timeout_error2 = OdbcError::InternalError("Operation Timeout".to_string());
+        let timeout_error2 = OdbcError::Structured {
+            sqlstate: *b"HYT01",
+            native_code: 0,
+            message: "Operation Timeout".into(),
+        };
         assert!(
             timeout_error2.is_retryable(),
             "Timeout errors should be retryable"
@@ -536,7 +558,11 @@ mod tests {
             "Pool errors should map to Transient category"
         );
 
-        let timeout_error = OdbcError::InternalError("Query timeout".to_string());
+        let timeout_error = OdbcError::Structured {
+            sqlstate: *b"HYT00",
+            native_code: 0,
+            message: "Query timeout".into(),
+        };
         assert_eq!(
             timeout_error.error_category(),
             ErrorCategory::Transient,

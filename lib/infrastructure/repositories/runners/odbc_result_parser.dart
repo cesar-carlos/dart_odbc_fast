@@ -213,17 +213,7 @@ class OdbcResultParser {
   }
 
   QueryResultMulti toQueryResultMulti(List<MultiResultItem> items) {
-    final mapped = List<QueryResultMultiItem>.generate(
-      items.length,
-      (i) {
-        final item = items[i];
-        final resultSet = item.resultSet;
-        return resultSet != null
-            ? QueryResultMultiItem.resultSet(toQueryResult(resultSet))
-            : QueryResultMultiItem.rowCount(item.rowCount ?? 0);
-      },
-      growable: false,
-    );
+    final mapped = items.map(toQueryResultMultiItem).toList(growable: false);
     return QueryResultMulti(items: mapped);
   }
 
@@ -231,6 +221,9 @@ class OdbcResultParser {
     final rs = item.resultSet;
     if (rs != null) {
       return QueryResultMultiItem.resultSet(toQueryResult(rs));
+    }
+    if (item case MultiResultItemRowCount(:final value, :final status?)) {
+      return QueryResultMultiItem.withCountStatus(value, status);
     }
     return QueryResultMultiItem.rowCount(item.rowCount ?? 0);
   }

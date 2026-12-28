@@ -8,7 +8,7 @@ Veja [geração e validação dos bindings](BUILD.md#ffi-bindings).
 
 ## 1. FFI — Superfície C ABI
 
-**117 símbolos exportados** em `odbc_exports.def`, incluindo 111 funções
+**119 símbolos exportados** em `odbc_exports.def`, incluindo 113 funções
 `odbc_*` e 6 funções [`otel_*`](../native/odbc_engine/src/observability/telemetry/mod.rs).
 
 Para interpretar IDs, códigos de conclusão e `out_written`, consulte as
@@ -166,6 +166,7 @@ Adicionados em v3.0.0. Despacham via `PluginRegistry` — sem I/O, geradores pur
 |---|---|
 | `odbc_exec_query_multi_params(conn_id, sql, params, ...) -> c_int` | Multi-resultset + parâmetros DRT1 (v3.2+) com bind dinâmico de parâmetros. |
 | `odbc_exec_query_multi_params_fetch(conn_id, sql, params, params_len, fetch_size, ...) -> c_int` | Múltiplos resultados com parâmetros e tamanho de leitura. |
+| `odbc_exec_query_multi_counts_v1(conn_id, sql, params, params_len, fetch_size, ...) -> c_int` | Optional buffered MULT with per-item row count evidence. |
 
 ### 1.14 Execução assíncrona (9)
 
@@ -239,7 +240,17 @@ em `streamQueryBuffer` e spill-to-disk.
 | Função | Propósito |
 |---|---|
 | `odbc_bulk_insert_array(conn_id, table, payload, ...) -> c_int` | Array binding (`SQL_ATTR_PARAMSET_SIZE`). |
-| `odbc_bulk_insert_parallel(pool_id, payload, parallelism, ...) -> c_int` | rayon + N conexões com `BulkPartialFailure` estruturado. |
+| `odbc_bulk_insert_parallel(pool_id, payload, parallelism, ...) -> c_int` | Inserção paralela legada com um diagnóstico agregado. |
+| `odbc_bulk_insert_parallel_v2(pool_id, payload, len, parallelism, rows, diagnostic, capacity) -> c_int` | Opcional. Zero indica sucesso, valor negativo indica erro e valor positivo informa o tamanho do diagnóstico parcial em bytes. |
+
+Para `odbc_bulk_insert_parallel_v2`, use buffers separados e inicializados.
+O diagnóstico requer pelo menos 25 bytes. O Dart reserva 64 KiB por chamada.
+Em falha parcial, `rows` contém apenas as linhas confirmadas. O diagnóstico
+começa com o total de blocos com falha (u32 little-endian), seguido por pares
+de índice de bloco (u32, base zero) e `StructuredError` (SQLSTATE de 5 bytes,
+código i32, tamanho u32 e mensagem UTF-8). Todos os inteiros são little-endian.
+A última mensagem pode terminar em `...` e pode haver menos registros que o
+total. Não repita a operação para obter os demais diagnósticos.
 
 ### 1.19 Columnar decompress (4)
 

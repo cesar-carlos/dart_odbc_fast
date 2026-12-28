@@ -104,13 +104,8 @@ mixin _OdbcNativePool on _OdbcNativeState {
           _bindings.odbc_pool_get_state_json(poolId, buf, bufLen, outWritten),
       initialSize: 256,
     );
-    if (data == null || data.isEmpty) return null;
-    try {
-      final json = utf8.decode(data);
-      return jsonDecode(json) as Map<String, dynamic>;
-    } on Object {
-      return null;
-    }
+    if (data == null) return null;
+    return _decodeMetadata('poolGetStateDetailed', () => _jsonObject(data));
   }
 
   /// Resizes the pool by recreating it with [newMaxSize].

@@ -332,22 +332,23 @@ fn execute_prepared_ffi(
 #[no_mangle]
 pub extern "C" fn odbc_cancel(stmt_id: c_uint) -> c_int {
     crate::ffi_guard_int!({
-        if state::contains_statement(stmt_id) {
+        if let Some(connection_id) = state::statement_connection_id(stmt_id) {
             let Some(mut state) = try_lock_global_state() else {
                 return -1;
             };
-            set_structured_error(
-            &mut state,
-            StructuredError {
-                sqlstate: *b"0A000",
-                native_code: CANCEL_UNSUPPORTED_NATIVE_CODE,
-                message:
-                    "Unsupported feature: Statement cancellation requires background execution. \
-                Use query timeout (login_timeout or statement timeout) instead. \
-                See project tracker for implementation status."
-                        .to_string(),
-            },
-        );
+            set_connection_structured_error(
+                &mut state,
+                connection_id,
+                StructuredError {
+                    sqlstate: *b"0A000",
+                    native_code: CANCEL_UNSUPPORTED_NATIVE_CODE,
+                    message:
+                        "Unsupported feature: Statement cancellation requires background execution. \
+                    Use query timeout (login_timeout or statement timeout) instead. \
+                    See project tracker for implementation status."
+                            .to_string(),
+                },
+            );
             1
         } else {
             let Some(mut state) = try_lock_global_state() else {

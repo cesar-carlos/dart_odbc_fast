@@ -24,6 +24,76 @@ pub(super) fn odbc_row_count_i64(count: Option<usize>) -> i64 {
     count.map(|n| n as i64).unwrap_or(0)
 }
 
+// Extension v1 is negotiated via a separate symbol. Legacy callers keep
+// the original MULT header and integer projection, including zero for None.
+fn finish_buffer(writer: MultiResultWriter, counts: bool) -> Result<Vec<u8>> {
+    let mut bytes = writer.finish()?;
+    if counts {
+        bytes[6..8].copy_from_slice(&1u16.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+fn initial_count<S: AsStatementRef>(
+    stmt: &mut S,
+    count: Option<usize>,
+    source: Option<&Connection<'static>>,
+) -> i64 {
+    classify_count(stmt, count.map(|n| n as i64), source)
+}
+
+fn classify_count<S: AsStatementRef>(
+    stmt: &mut S,
+    count: Option<i64>,
+    source: Option<&Connection<'static>>,
+) -> i64 {
+    use crate::engine::core::{ENGINE_SQLSERVER, ENGINE_UNKNOWN};
+    let Some(conn) = source.filter(|_| matches!(count, None | Some(0))) else {
+        return count.unwrap_or(0);
+    };
+    let driver = crate::engine::dbms_info::detect_engine_id(conn);
+    match driver {
+        Ok(ENGINE_SQLSERVER) => match nocount_status(stmt) {
+            Some(true) => -2,
+            Some(false) => count.unwrap_or(-3),
+            None => -3,
+        },
+        Ok(ENGINE_UNKNOWN) | Err(_) => -3,
+        Ok(_) => count.unwrap_or(-3),
+    }
+}
+
+// Read immediately, before SQLMoreResults changes the current statement.
+fn nocount_status<S: AsStatementRef>(stmt: &mut S) -> Option<bool> {
+    use odbc_api::sys::{HStmt, Pointer, SQLGetStmtAttrW, SqlReturn};
+    const SQL_SOPT_SS_NOCOUNT_STATUS: i32 = 1231;
+    type GetAttr = unsafe extern "system" fn(HStmt, i32, Pointer, i32, *mut i32) -> SqlReturn;
+    let mut value: usize = 0;
+    let handle = stmt.as_stmt_ref();
+    // SAFETY: ODBC uses SQLINTEGER for the attribute. StatementAttribute
+    // is repr(i32) but cannot represent vendor codes. Only the argument
+    // type changes, never the ABI. The live HSTMT and aligned SQLLEN
+    // storage outlive the synchronous call. Drivers can write a DWORD.
+    let rc = unsafe {
+        let get: GetAttr = std::mem::transmute(SQLGetStmtAttrW as *const ());
+        get(
+            handle.as_sys(),
+            SQL_SOPT_SS_NOCOUNT_STATUS,
+            std::ptr::from_mut(&mut value).cast(),
+            std::mem::size_of_val(&value) as i32,
+            std::ptr::null_mut(),
+        )
+    };
+    if rc != SqlReturn::SUCCESS && rc != SqlReturn::SUCCESS_WITH_INFO {
+        return None;
+    }
+    match value as u32 {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
 /// First MULT item after execute when the bound-params path may have read rows.
 pub(super) fn bound_params_first_multi_item(
     had_initial_cursor: bool,
@@ -79,7 +149,7 @@ impl ExecutionEngine {
             writer.push_row_count(rc)?;
         }
 
-        self.drive_more_results(&mut stmt, &mut writer, fetch_size)?;
+        self.drive_more_results(&mut stmt, &mut writer, fetch_size, None)?;
         writer.finish()
     }
 
@@ -89,7 +159,9 @@ impl ExecutionEngine {
         sql: &str,
         params: &[ParamValue],
         fetch_size: Option<u32>,
+        counts: bool,
     ) -> Result<Vec<u8>> {
+        let source = counts.then_some(conn);
         let plan = plan_multi_input(params)?;
         if let MultiInputPlan::Inferred(parameters) = plan {
             let parameters = bind_connection_inputs(conn, parameters)?;
@@ -116,12 +188,13 @@ impl ExecutionEngine {
             };
 
             if !had_initial_cursor {
-                let rc = odbc_row_count_i64(prealloc.row_count().map_err(OdbcError::from)?);
+                let count = prealloc.row_count().map_err(OdbcError::from)?;
+                let rc = initial_count(&mut prealloc, count, source);
                 writer.push_row_count(rc)?;
             }
 
-            self.drive_more_results(&mut prealloc, &mut writer, fetch_size)?;
-            return writer.finish();
+            self.drive_more_results(&mut prealloc, &mut writer, fetch_size, source)?;
+            return finish_buffer(writer, counts);
         }
 
         let mut stmt = conn.prepare(sql).map_err(OdbcError::from)?;
@@ -163,12 +236,13 @@ impl ExecutionEngine {
         };
 
         if !had_initial_cursor {
-            let rc = odbc_row_count_i64(stmt.row_count().map_err(OdbcError::from)?);
+            let count = stmt.row_count().map_err(OdbcError::from)?;
+            let rc = initial_count(&mut stmt, count, source);
             writer.push_row_count(rc)?;
         }
 
-        self.drive_more_results(&mut stmt, &mut writer, fetch_size)?;
-        writer.finish()
+        self.drive_more_results(&mut stmt, &mut writer, fetch_size, source)?;
+        finish_buffer(writer, counts)
     }
 
     /// Walk every additional result set produced by `stmt` after the first
@@ -189,6 +263,7 @@ impl ExecutionEngine {
         stmt: &mut S,
         writer: &mut MultiResultWriter,
         fetch_size: Option<u32>,
+        source: Option<&Connection<'static>>,
     ) -> Result<()>
     where
         S: AsStatementRef,
@@ -248,7 +323,7 @@ impl ExecutionEngine {
                     .row_count()
                     .into_result(&stmt.as_stmt_ref())
                     .map_err(OdbcError::from)?;
-                writer.push_row_count(rc as i64)?;
+                writer.push_row_count(classify_count(stmt, Some(rc as i64), source))?;
             }
         }
     }

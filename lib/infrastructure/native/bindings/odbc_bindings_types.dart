@@ -458,6 +458,15 @@ typedef odbc_bulk_insert_array_func = ffi.Int32 Function(
   ffi.Uint32,
   ffi.Pointer<ffi.Uint32>,
 );
+typedef odbc_bulk_insert_parallel_v2_func = ffi.Int32 Function(
+  ffi.Uint32,
+  ffi.Pointer<ffi.Uint8>,
+  ffi.Uint32,
+  ffi.Uint32,
+  ffi.Pointer<ffi.Uint32>,
+  ffi.Pointer<ffi.Uint8>,
+  ffi.Uint32,
+);
 typedef odbc_bulk_insert_parallel_func = ffi.Int32 Function(
   ffi.Uint32,
   ffi.Pointer<Utf8>,

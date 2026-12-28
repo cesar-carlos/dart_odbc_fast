@@ -204,6 +204,34 @@ impl IsolationLevel {
     }
 }
 
+// psqlODBC can wrap the second SET in a savepoint. PostgreSQL then
+// restores the outer access mode on release, even if SET succeeded.
+pub(crate) fn begin_postgres_read_only(
+    conn: &odbc_api::Connection<'static>,
+    level: IsolationLevel,
+) -> Result<()> {
+    use odbc_api::Cursor;
+    let sql = format!(
+        "SET TRANSACTION ISOLATION LEVEL {}, READ ONLY",
+        level.to_sql_keyword()
+    );
+    conn.execute(&sql, (), None).map_err(OdbcError::from)?;
+    let mut value = Vec::new();
+    if let Some(mut cursor) = conn
+        .execute("SHOW transaction_read_only", (), None)
+        .map_err(OdbcError::from)?
+    {
+        if let Some(mut row) = cursor.next_row().map_err(OdbcError::from)? {
+            if row.get_text(1, &mut value).map_err(OdbcError::from)? && value == b"on" {
+                return Ok(());
+            }
+        }
+    }
+    Err(OdbcError::ValidationError(
+        "PostgreSQL did not confirm read-only transaction mode".into(),
+    ))
+}
+
 /// Vendor-aware isolation-level setter.
 pub(crate) fn apply_isolation(
     conn: &odbc_api::Connection<'static>,

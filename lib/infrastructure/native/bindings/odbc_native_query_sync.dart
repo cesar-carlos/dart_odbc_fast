@@ -158,6 +158,16 @@ mixin _OdbcNativeQuerySync on _OdbcNativeState, _OdbcNativeHelpers {
     int? initialBufferBytes,
     int fetchSize = 0,
   }) {
+    if (_bindings.multiWithCounts != null) {
+      return execQueryMultiParams(
+        connectionId,
+        sql,
+        null,
+        maxBufferBytes: maxBufferBytes,
+        initialBufferBytes: initialBufferBytes,
+        fetchSize: fetchSize,
+      );
+    }
     final useFetch = fetchSize > 0 && _bindings.supportsExecQueryMultiFetch;
     return _withSql(
       sql,
@@ -213,6 +223,30 @@ mixin _OdbcNativeQuerySync on _OdbcNativeState, _OdbcNativeHelpers {
       throw StateError(
         'odbc_exec_query_multi_params requires odbc_engine >= 3.2.0',
       );
+    }
+    final counts = _bindings.multiWithCounts;
+    if (counts != null) {
+      return _withSql(sql, (sqlPtr) {
+        Uint8List? invoke(ffi.Pointer<ffi.Uint8> ptr) => callWithBuffer(
+              (buf, len, written) => counts(
+                connectionId,
+                sqlPtr,
+                ptr,
+                paramsBuffer?.length ?? 0,
+                fetchSize,
+                buf,
+                len,
+                written,
+              ),
+              maxSize: maxBufferBytes,
+              initialSize: initialBufferBytes,
+              preferTransient: paramsBuffer != null &&
+                  preferTransientFfiBufferForParams(paramsBuffer),
+            );
+        return paramsBuffer == null || paramsBuffer.isEmpty
+            ? invoke(ffi.nullptr)
+            : _withParamsBuffer(paramsBuffer, invoke);
+      });
     }
     final useFetch =
         fetchSize > 0 && _bindings.supportsExecQueryMultiParamsFetch;

@@ -278,14 +278,77 @@ pub(crate) fn slice_payload_rows(
     })
 }
 
+struct ParallelReport {
+    rows: usize,
+    errors: Vec<(u32, OdbcError)>,
+}
+
+impl ParallelReport {
+    fn from_chunks(results: Vec<Result<usize>>) -> Self {
+        let mut report = Self {
+            rows: 0,
+            errors: Vec::new(),
+        };
+        for (index, result) in results.into_iter().enumerate() {
+            match result {
+                Ok(n) => report.rows += n,
+                // Chunk count is bounded by the u32 row count on the wire.
+                Err(error) => report.errors.push((index as u32, error)),
+            }
+        }
+        report
+    }
+
+    // The legacy API only has one diagnostic slot.
+    fn legacy_error(&self) -> Option<crate::error::StructuredError> {
+        let mut first = self.errors.first()?.1.to_structured();
+        let detail = self
+            .errors
+            .iter()
+            .map(|(i, e)| format!("chunk[{i}]: {e}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        first.message=format!("Internal error: Parallel bulk insert: {} failed chunk(s) ({} rows inserted before failure): {detail}",self.errors.len(),self.rows);
+        Some(first)
+    }
+
+    // LE failed count followed by (chunk index, serialized StructuredError).
+    // Preserve the total even if the caller cannot fit every detail.
+    fn write_errors(&self, buffer: &mut [u8]) -> usize {
+        buffer[..4].copy_from_slice(&(self.errors.len() as u32).to_le_bytes());
+        let mut offset = 4;
+        for (index, err) in &self.errors {
+            let available = buffer.len() - offset;
+            if available < 21 {
+                break;
+            }
+            let mut error = err.to_structured();
+            if error.message.len() > available - 17 {
+                let mut end = available - 20;
+                while !error.message.is_char_boundary(end) {
+                    end -= 1;
+                }
+                error.message.truncate(end);
+                error.message.push_str("...");
+            }
+            let record = error.serialize();
+            buffer[offset..offset + 4].copy_from_slice(&index.to_le_bytes());
+            offset += 4;
+            buffer[offset..offset + record.len()].copy_from_slice(&record);
+            offset += record.len();
+        }
+        offset
+    }
+}
+
 fn bulk_insert_parallel_with_pool(
     pool: &ConnectionPool,
     payload: &BulkInsertPayload,
     parallelism: usize,
-) -> Result<usize> {
+) -> ParallelReport {
     let row_count = payload.row_count as usize;
     if row_count == 0 {
-        return Ok(0);
+        return ParallelReport::from_chunks(Vec::new());
     }
 
     let conn_str = pool.connection_string();
@@ -299,29 +362,41 @@ fn bulk_insert_parallel_with_pool(
         })
         .collect();
 
-    let mut total = 0usize;
-    let mut errors: Vec<(usize, String)> = Vec::new();
-    for (chunk_idx, r) in results.into_iter().enumerate() {
-        match r {
-            Ok(n) => total += n,
-            Err(e) => errors.push((chunk_idx, e.to_string())),
+    ParallelReport::from_chunks(results)
+}
+
+/// Optional single-shot parallel insert with caller-owned error storage.
+/// On success returns 0. A positive result is the diagnostic byte count
+/// after chunk failures. Negative results signal a preflight or engine error.
+/// Input must be readable and both outputs writable, aligned and disjoint.
+#[no_mangle]
+pub extern "C" fn odbc_bulk_insert_parallel_v2(
+    pool_id: c_uint,
+    data_buffer: *const u8,
+    buffer_len: c_uint,
+    parallelism: c_uint,
+    rows_inserted: *mut c_uint,
+    diagnostic: *mut u8,
+    capacity: c_uint,
+) -> c_int {
+    crate::ffi_guard_int!({
+        if diagnostic.is_null() || !(25..=i32::MAX as u32).contains(&capacity) {
+            if let Some(mut state) = try_lock_global_state() {
+                set_error(&mut state, "Invalid parallel diagnostic buffer".into());
+            }
+            return -1;
         }
-    }
-    if errors.is_empty() {
-        Ok(total)
-    } else {
-        let msg = errors
-            .iter()
-            .map(|(idx, err)| format!("chunk[{}]: {}", idx, err))
-            .collect::<Vec<_>>()
-            .join("; ");
-        Err(OdbcError::InternalError(format!(
-            "Parallel bulk insert: {} failed chunk(s) ({} rows inserted before failure): {}",
-            errors.len(),
-            total,
-            msg
-        )))
-    }
+        // SAFETY: caller supplies a separate writable region for this call.
+        let output = unsafe { std::slice::from_raw_parts_mut(diagnostic, capacity as usize) };
+        parallel_ffi(
+            pool_id,
+            data_buffer,
+            buffer_len,
+            parallelism,
+            rows_inserted,
+            Some(output),
+        )
+    })
 }
 
 /// Parallel bulk insert using pool.
@@ -337,80 +412,126 @@ pub extern "C" fn odbc_bulk_insert_parallel(
     rows_inserted: *mut c_uint,
 ) -> c_int {
     crate::ffi_guard_int!({
-        if data_buffer.is_null() || rows_inserted.is_null() || buffer_len == 0 {
-            let Some(mut state) = try_lock_global_state() else {
-                return -1;
-            };
-            set_error(
+        parallel_ffi(
+            pool_id,
+            data_buffer,
+            buffer_len,
+            parallelism,
+            rows_inserted,
+            None,
+        )
+    })
+}
+
+fn parallel_ffi(
+    pool_id: c_uint,
+    data_buffer: *const u8,
+    buffer_len: c_uint,
+    parallelism: c_uint,
+    rows_inserted: *mut c_uint,
+    diagnostic: Option<&mut [u8]>,
+) -> c_int {
+    if data_buffer.is_null() || rows_inserted.is_null() || buffer_len == 0 {
+        let Some(mut state) = try_lock_global_state() else {
+            return -1;
+        };
+        set_error(
             &mut state,
             "odbc_bulk_insert_parallel: data_buffer and rows_inserted must be non-null, buffer_len > 0"
                 .to_string(),
         );
-            return -1;
-        }
+        return -1;
+    }
 
-        if parallelism == 0 {
+    if parallelism == 0 {
+        let Some(mut state) = try_lock_global_state() else {
+            return -1;
+        };
+        set_error(
+            &mut state,
+            "odbc_bulk_insert_parallel: parallelism must be >= 1".to_string(),
+        );
+        return -1;
+    }
+
+    // SAFETY: `data_buffer` is non-null and `buffer_len > 0` (validated above);
+    // caller guarantees the buffer is readable for `buffer_len` bytes.
+    let slice = unsafe { std::slice::from_raw_parts(data_buffer, buffer_len as usize) };
+    let payload = match parse_bulk_insert_payload(slice) {
+        Ok(p) => p,
+        Err(e) => {
             let Some(mut state) = try_lock_global_state() else {
                 return -1;
             };
-            set_error(
-                &mut state,
-                "odbc_bulk_insert_parallel: parallelism must be >= 1".to_string(),
-            );
+            set_error(&mut state, e.to_string());
             return -1;
         }
+    };
 
-        // SAFETY: `data_buffer` is non-null and `buffer_len > 0` (validated above);
-        // caller guarantees the buffer is readable for `buffer_len` bytes.
-        let slice = unsafe { std::slice::from_raw_parts(data_buffer, buffer_len as usize) };
-        let payload = match parse_bulk_insert_payload(slice) {
-            Ok(p) => p,
-            Err(e) => {
+    let pool = {
+        match state::get_pool(pool_id) {
+            Some(p) => p,
+            None => {
                 let Some(mut state) = try_lock_global_state() else {
                     return -1;
                 };
-                set_error(&mut state, e.to_string());
+                set_error(&mut state, format!("Invalid pool ID: {}", pool_id));
                 return -1;
             }
-        };
-
-        let pool = {
-            match state::get_pool(pool_id) {
-                Some(p) => p,
-                None => {
-                    let Some(mut state) = try_lock_global_state() else {
-                        return -1;
-                    };
-                    set_error(&mut state, format!("Invalid pool ID: {}", pool_id));
-                    return -1;
-                }
-            }
-        };
-
-        match bulk_insert_parallel_with_pool(pool.as_ref(), &payload, parallelism as usize) {
-            Ok(total) => match bulk_rows_inserted_for_ffi(total) {
-                Ok(rows) => {
-                    // SAFETY: `rows_inserted` is non-null (checked at function entry).
-                    unsafe {
-                        *rows_inserted = rows;
-                    }
-                    0
-                }
-                Err(e) => {
-                    let Some(mut state) = try_lock_global_state() else {
-                        return -1;
-                    };
-                    set_structured_error(&mut state, e.to_structured());
-                    -1
-                }
-            },
-            Err(e) => {
-                let Some(mut state) = try_lock_global_state() else {
-                    return -1;
-                };
-                set_structured_error(&mut state, e.to_structured());
-                -1
-            }
         }
-    })
+    };
+
+    let report = bulk_insert_parallel_with_pool(pool.as_ref(), &payload, parallelism as usize);
+    let rows = match bulk_rows_inserted_for_ffi(report.rows) {
+        Ok(n) => n,
+        Err(e) => {
+            if let Some(mut state) = try_lock_global_state() {
+                set_structured_error(&mut state, e.to_structured());
+            }
+            return -1;
+        }
+    };
+    if !report.errors.is_empty() {
+        if let Some(output) = diagnostic {
+            // SAFETY: validated non-null above, writable for one c_uint.
+            unsafe {
+                *rows_inserted = rows;
+            }
+            return report.write_errors(output) as c_int;
+        }
+        if let (Some(mut state), Some(error)) = (try_lock_global_state(), report.legacy_error()) {
+            set_structured_error(&mut state, error);
+        }
+        return -1;
+    }
+    // SAFETY: validated non-null above, writable for one c_uint.
+    unsafe {
+        *rows_inserted = rows;
+    }
+    0
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    #[test]
+    fn should_keep_first_driver_code_and_confirmed_rows_with_bounded_diagnostics() {
+        let report = ParallelReport::from_chunks(vec![
+            Err(OdbcError::Structured {
+                sqlstate: *b"23505",
+                native_code: -7,
+                message: "á".repeat(200),
+            }),
+            Ok(3),
+            Err(OdbcError::InvalidHandle(9)),
+        ]);
+        assert_eq!(report.rows, 3);
+        assert_eq!(report.legacy_error().unwrap().sqlstate, *b"23505");
+        let mut buf = [0u8; 25];
+        let size = report.write_errors(&mut buf);
+        assert_eq!(&buf[..8], &[2, 0, 0, 0, 0, 0, 0, 0]);
+        let first = crate::error::StructuredError::deserialize(&buf[8..size]).unwrap();
+        assert_eq!(first.native_code, -7);
+        assert!(first.message.ends_with("..."));
+    }
 }

@@ -4,8 +4,55 @@
 
 part of 'odbc_bindings.dart';
 
+/// Signature of the optional buffered count extension.
+typedef NativeCountQuery = int Function(
+  int,
+  ffi.Pointer<Utf8>,
+  ffi.Pointer<ffi.Uint8>,
+  int,
+  int,
+  ffi.Pointer<ffi.Uint8>,
+  int,
+  ffi.Pointer<ffi.Uint32>,
+);
+
+typedef NativeParallelBulk = int Function(
+  int,
+  ffi.Pointer<ffi.Uint8>,
+  int,
+  int,
+  ffi.Pointer<ffi.Uint32>,
+  ffi.Pointer<ffi.Uint8>,
+  int,
+);
+
 mixin _OdbcBindingsQuery on _OdbcBindingsState {
-  void _bindQuery() {
+  late final NativeCountQuery? _countQuery;
+
+  late final NativeParallelBulk? _parallelDiagnostics;
+
+  void _bindQuery({
+    required bool enableCountEvidence,
+    required bool enableBulkDiagnostics,
+  }) {
+    _parallelDiagnostics = enableBulkDiagnostics &&
+            _dylib.providesSymbol('odbc_bulk_insert_parallel_v2')
+        ? _dylib
+            .lookup<ffi.NativeFunction<odbc_bulk_insert_parallel_v2_func>>(
+              'odbc_bulk_insert_parallel_v2',
+            )
+            .asFunction<NativeParallelBulk>()
+        : null;
+    // Resolve once per library. Never retry SQL to discover support.
+    _countQuery = enableCountEvidence &&
+            _dylib.providesSymbol('odbc_exec_query_multi_counts_v1')
+        ? _dylib
+            .lookup<
+                ffi.NativeFunction<odbc_exec_query_multi_params_fetch_func>>(
+              'odbc_exec_query_multi_counts_v1',
+            )
+            .asFunction<NativeCountQuery>()
+        : null;
     _odbc_exec_query_ptr = _dylib.lookup('odbc_exec_query');
     try {
       _odbc_execute_async_ptr = _dylib.lookup('odbc_execute_async');

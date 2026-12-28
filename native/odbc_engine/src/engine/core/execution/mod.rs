@@ -363,7 +363,7 @@ impl ExecutionEngine {
             // accordingly so existing callers that only use the first result set keep
             // working without change.
             let mut drain_writer = MultiResultWriter::new();
-            self.drive_more_results(&mut prealloc, &mut drain_writer, None)?;
+            self.drive_more_results(&mut prealloc, &mut drain_writer, None, None)?;
 
             coalesce_for_json_rows(&mut row_buffer);
 
@@ -524,12 +524,24 @@ impl ExecutionEngine {
         params: &[ParamValue],
         fetch_size: Option<u32>,
     ) -> Result<Vec<u8>> {
+        self.execute_multi_buffered(conn, sql, params, fetch_size, false)
+    }
+
+    pub(super) fn execute_multi_buffered(
+        &self,
+        conn: &Connection<'static>,
+        sql: &str,
+        params: &[ParamValue],
+        fetch_size: Option<u32>,
+        counts: bool,
+    ) -> Result<Vec<u8>> {
         use std::time::Instant;
 
         let start_time = Instant::now();
         let _span = self.log_query_start(sql);
 
-        let result = self.execute_multi_result_with_params_inner(conn, sql, params, fetch_size);
+        let result =
+            self.execute_multi_result_with_params_inner(conn, sql, params, fetch_size, counts);
 
         self.metrics.record_query(start_time.elapsed());
 

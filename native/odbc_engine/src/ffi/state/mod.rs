@@ -79,8 +79,8 @@ pub(crate) use pools::{
 #[cfg(test)]
 pub(crate) use statements::statements_empty_for_test;
 pub(crate) use statements::{
-    allocate_statement_id, clear_all_statements, contains_statement, get_statement_snapshot,
-    insert_statement, remove_statement, retain_statements_not_for_connection,
+    allocate_statement_id, clear_all_statements, get_statement_snapshot, insert_statement,
+    remove_statement, retain_statements_not_for_connection, statement_connection_id,
 };
 pub(crate) use streams::{
     allocate_stream_id, cancel_streams_for_connection, close_stream, insert_stream,

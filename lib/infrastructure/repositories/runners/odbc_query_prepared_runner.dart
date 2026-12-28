@@ -5,6 +5,7 @@ import 'package:odbc_fast/domain/entities/query_result.dart' show QueryResult;
 import 'package:odbc_fast/domain/entities/result_encoding.dart';
 import 'package:odbc_fast/domain/entities/statement_options.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_cleanup.dart';
 import 'package:odbc_fast/infrastructure/native/errors/odbc_error_translator.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/named_parameter_parser.dart'
     show NamedParameterParser, ParameterMissingException;
@@ -66,20 +67,21 @@ class OdbcQueryPreparedRunner {
       // statement is now orphaned (the worker still has it). Close it
       // proactively to prevent a native handle leak and surface the race.
       if (!state.connectionIds.containsKey(connectionId)) {
-        try {
-          if (ffi.isAsync) {
-            await ffi.async.closeStatement(stmtId);
-          } else {
-            ffi.sync.closeStatement(stmtId);
-          }
-        } on Exception {
-          // Best effort: native handle is unreachable anyway after disconnect.
-        }
-        return const Failure<int, OdbcError>(
-          ValidationError(
-            message: 'Connection was closed during prepare; statement freed',
-          ),
+        const primary = ValidationError(
+          message: 'Connection was closed during prepare',
         );
+        final failure = await cleanupNativeResources(
+          [
+            (
+              operation: 'closeStatement',
+              action: () async => ffi.isAsync
+                  ? ffi.async.closeStatement(stmtId)
+                  : ffi.sync.closeStatement(stmtId),
+            ),
+          ],
+          primary: primary,
+        );
+        return Failure<int, OdbcError>(failure ?? primary);
       }
       state.statementConnectionByStmtId[stmtId] = connectionId;
       return Success(stmtId);

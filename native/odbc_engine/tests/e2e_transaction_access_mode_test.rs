@@ -16,7 +16,7 @@
 //!   is exercised against a live DB in CI, but the cross-engine matrix
 //!   is documented inline so the gap is visible.
 //!
-//! All tests are gated by `should_run_sqlserver_e2e_tests()`; without a DSN they
+//! Live tests are gated by the corresponding driver prerequisites; without a DSN they
 //! early-return and the suite stays green on machines without ODBC
 //! configured.
 
@@ -174,15 +174,11 @@ fn test_e2e_access_mode_v1_path_defaults_to_read_write() {
     conn.disconnect().expect("disconnect");
 }
 
-/// Cross-engine `READ ONLY` exercise — gated on the connection actually
-/// being one of the engines that *do* honour the hint. Today this is a
-/// runtime no-op on SQL Server (covered above) and not yet wired into
-/// the multi-DB test matrix; the test stays here as a placeholder so
-/// the contract is documented and so wiring up Postgres/MySQL/Oracle
-/// in the future is a one-line `cargo test` away.
+/// Drivers with native access modes must accept a read. On PostgreSQL,
+/// also check the effective mode, since a read alone succeeds in both modes.
 #[test]
 fn test_e2e_access_mode_read_only_on_engines_with_native_hint() {
-    if !should_run_sqlserver_e2e_tests() {
+    if !helpers::e2e::should_run_e2e_tests() {
         eprintln!("⚠️  Skipping: no DSN");
         return;
     }
@@ -209,7 +205,7 @@ fn test_e2e_access_mode_read_only_on_engines_with_native_hint() {
     let env = OdbcEnvironment::new();
     env.init().expect("init");
     let handles = env.get_handles();
-    let conn = OdbcConnection::connect(handles, &conn_str).expect("connect");
+    let conn = OdbcConnection::connect(handles.clone(), &conn_str).expect("connect");
 
     let txn = conn
         .begin_transaction_with_access_mode(
@@ -223,10 +219,19 @@ fn test_e2e_access_mode_read_only_on_engines_with_native_hint() {
     txn.execute_sql("SELECT 1")
         .expect("select inside read-only");
 
-    // Some engines (Postgres, Oracle) raise an error if we try DML
-    // inside a read-only transaction. Don't assert on that to keep
-    // this test cross-engine portable — but note in the log that the
-    // hint is in effect.
+    if is_database_type(DatabaseType::PostgreSQL) {
+        let handles = handles.lock().expect("handles");
+        let connection = handles
+            .get_connection(txn.conn_id())
+            .expect("transaction connection");
+        let guard = connection.lock().expect("connection");
+        let result = execute_query_with_connection(
+            guard.connection(),
+            "SELECT current_setting('transaction_read_only')::boolean::int",
+        )
+        .expect("read effective access mode");
+        assert_eq!(read_single_i32(&result), 1);
+    }
     println!("✓ ReadOnly accepted on engine with native hint (lifecycle round-trip)");
 
     txn.commit().expect("commit");

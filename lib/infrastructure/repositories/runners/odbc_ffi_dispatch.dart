@@ -160,7 +160,15 @@ class OdbcFfiDispatch {
     // Real worker replies always capture at source, never ask another request
     // for a potentially unrelated global "last error".
     if (isAsync && (context?.receivedResponse ?? false)) {
-      return Failure(errorFactory(message: fallback));
+      return Failure(
+        errorFactory(message: fallback).withDetails(
+          OdbcErrorDetails(
+            connectionId: nativeConnectionId?.toString(),
+            cause: StateError('Worker returned failure without a diagnostic'),
+            stackTrace: StackTrace.current,
+          ),
+        ),
+      );
     }
     try {
       final structuredError = await getStructuredNativeError(

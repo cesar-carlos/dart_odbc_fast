@@ -112,7 +112,7 @@ impl ParallelBulkInsert {
         let batch_size = self.batch_size;
         let mode = self.mode;
 
-        let results: Vec<Result<usize>> = ranges
+        let results: Vec<Result<ChunkOutcome>> = ranges
             .into_par_iter()
             .map(|range| {
                 let chunk = build_i32_chunk(&data, range);
@@ -124,37 +124,22 @@ impl ParallelBulkInsert {
                         let conn = pool.get()?;
                         let odbc_conn = conn.get_connection();
                         ab.bulk_insert_i32(odbc_conn, &table, &cols, &chunk)
+                            .map(ChunkOutcome::success)
                     }
                     ParallelMode::PerChunkTransactional => {
-                        // Per-chunk atomicity: open a transaction on the borrowed
-                        // connection, run the insert, then commit or rollback.
-                        // Note: `bulk_insert_i32` borrows the connection
-                        // immutably while we need a brief mutable borrow for
-                        // autocommit toggles. We perform them around the call.
-                        let mut conn_mut = pool.get()?;
-                        conn_mut
-                            .get_connection_mut()
-                            .set_autocommit(false)
-                            .map_err(OdbcError::from)?;
-                        let result =
-                            ab.bulk_insert_i32(conn_mut.get_connection(), &table, &cols, &chunk);
-                        match result {
-                            Ok(n) => {
-                                conn_mut
-                                    .get_connection_mut()
-                                    .commit()
-                                    .map_err(OdbcError::from)?;
-                                let _ = conn_mut.get_connection_mut().set_autocommit(true);
-                                Ok(n)
-                            }
-                            Err(e) => {
-                                if let Err(re) = conn_mut.get_connection_mut().rollback() {
-                                    log::error!("ParallelBulkInsert: rollback after failure: {re}");
-                                }
-                                let _ = conn_mut.get_connection_mut().set_autocommit(true);
-                                Err(e)
-                            }
+                        let pooled = pool.get()?;
+                        let conn = pooled.get_connection();
+                        let outcome = run_chunk(
+                            || conn.set_autocommit(false).map_err(OdbcError::from),
+                            || ab.bulk_insert_i32(conn, &table, &cols, &chunk),
+                            || conn.commit().map_err(OdbcError::from),
+                            || conn.rollback().map_err(OdbcError::from),
+                            || conn.set_autocommit(true).map_err(OdbcError::from),
+                        );
+                        if outcome.discard {
+                            pooled.cached().mark_unusable();
                         }
+                        Ok(outcome)
                     }
                 }
             })
@@ -164,12 +149,81 @@ impl ParallelBulkInsert {
         let mut errors: Vec<(usize, String)> = Vec::new();
         for (chunk_idx, r) in results.into_iter().enumerate() {
             match r {
-                Ok(n) => total += n,
+                Ok(outcome) => {
+                    total += outcome.committed;
+                    if let Some(error) = outcome.error {
+                        errors.push((chunk_idx, error));
+                    }
+                }
                 Err(e) => errors.push((chunk_idx, e.to_string())),
             }
         }
 
         collect_partial_failure(total, errors)
+    }
+}
+
+struct ChunkOutcome {
+    committed: usize,
+    error: Option<String>,
+    discard: bool,
+}
+
+impl ChunkOutcome {
+    fn success(committed: usize) -> Self {
+        Self {
+            committed,
+            error: None,
+            discard: false,
+        }
+    }
+
+    fn discard(committed: usize, error: String) -> Self {
+        Self {
+            committed,
+            error: Some(error),
+            discard: true,
+        }
+    }
+}
+
+// Switching autocommit back on can commit an open transaction. Never do
+// that after an uncertain commit or a failed rollback.
+fn run_chunk(
+    begin: impl FnOnce() -> Result<()>,
+    insert: impl FnOnce() -> Result<usize>,
+    commit: impl FnOnce() -> Result<()>,
+    rollback: impl FnOnce() -> Result<()>,
+    restore: impl FnOnce() -> Result<()>,
+) -> ChunkOutcome {
+    if let Err(e) = begin() {
+        return ChunkOutcome::discard(0, format!("begin: {e}"));
+    }
+    match insert() {
+        Ok(rows) => {
+            if let Err(e) = commit() {
+                return ChunkOutcome::discard(0, format!("commit outcome unknown: {e}"));
+            }
+            match restore() {
+                Ok(()) => ChunkOutcome::success(rows),
+                Err(e) => {
+                    ChunkOutcome::discard(rows, format!("committed; restore autocommit: {e}"))
+                }
+            }
+        }
+        Err(primary) => {
+            if let Err(e) = rollback() {
+                return ChunkOutcome::discard(0, format!("{primary}; rollback: {e}"));
+            }
+            match restore() {
+                Ok(()) => ChunkOutcome {
+                    committed: 0,
+                    error: Some(primary.to_string()),
+                    discard: false,
+                },
+                Err(e) => ChunkOutcome::discard(0, format!("{primary}; restore autocommit: {e}")),
+            }
+        }
     }
 }
 
@@ -214,6 +268,52 @@ mod tests {
     use crate::error::OdbcError;
     #[cfg(feature = "test-helpers")]
     use crate::test_helpers::load_dotenv;
+
+    #[test]
+    fn should_discard_after_failed_reset_without_losing_committed_count() {
+        let result = run_chunk(
+            || Ok(()),
+            || Ok(7),
+            || Ok(()),
+            || panic!(),
+            || Err(OdbcError::InvalidHandle(4)),
+        );
+        assert!(result.discard);
+        assert_eq!(result.committed, 7);
+        assert!(result.error.unwrap().contains("restore autocommit"));
+    }
+
+    #[test]
+    fn should_not_restore_after_failed_rollback_or_uncertain_commit() {
+        let failed = || Err(OdbcError::InvalidHandle(3));
+        let result = run_chunk(
+            || Ok(()),
+            || Err(OdbcError::Cancelled),
+            || panic!(),
+            failed,
+            || panic!(),
+        );
+        assert!(result.discard);
+        let detail = result.error.unwrap();
+        assert!(detail.contains("cancelled") && detail.contains("rollback"));
+        let unknown = run_chunk(|| Ok(()), || Ok(5), failed, || panic!(), || panic!());
+        assert!(unknown.discard);
+        assert_eq!(unknown.committed, 0);
+    }
+
+    #[test]
+    fn should_keep_insert_error_when_reset_also_fails() {
+        let result = run_chunk(
+            || Ok(()),
+            || Err(OdbcError::Cancelled),
+            || panic!(),
+            || Ok(()),
+            || Err(OdbcError::InvalidHandle(3)),
+        );
+        assert!(result.discard);
+        let detail = result.error.unwrap();
+        assert!(detail.contains("cancelled") && detail.contains("restore autocommit"));
+    }
 
     #[test]
     fn test_validate_i32_parallel_input_mismatched_columns() {

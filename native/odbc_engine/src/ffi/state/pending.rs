@@ -41,6 +41,7 @@ pub(crate) enum PendingResultKey {
         params_hash: u64,
     },
     ExecQueryMulti {
+        counts: bool,
         conn_id: u32,
         sql_hash: u64,
     },

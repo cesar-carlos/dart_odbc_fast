@@ -44,6 +44,18 @@ class QueryResultMulti {
   }
 }
 
+/// How much information the driver supplied for a buffered row count.
+enum RowCountStatus {
+  /// The driver reported this count. Matched rows can include unchanged rows.
+  known,
+
+  /// SQL Server explicitly suppressed the count with NOCOUNT.
+  suppressed,
+
+  /// The count was unavailable, or a legacy zero could not be verified.
+  unavailable,
+}
+
 /// One item in a multi-result response.
 ///
 /// An item is either a [resultSet] or a [rowCount].
@@ -53,6 +65,12 @@ class QueryResultMultiItem {
 
   /// Creates a row-count item.
   const QueryResultMultiItem.rowCount(this.rowCount) : resultSet = null;
+
+  /// Creates a count item carrying evidence from the native statement.
+  const factory QueryResultMultiItem.withCountStatus(
+    int value,
+    RowCountStatus status,
+  ) = _CountWithStatus;
 
   /// Result set payload, when this item is a result-set item.
   final QueryResult? resultSet;
@@ -65,6 +83,29 @@ class QueryResultMultiItem {
 
   /// Returns true if this item is a row count.
   bool get isRowCount => rowCount != null;
+}
+
+final class _CountWithStatus extends QueryResultMultiItem {
+  const _CountWithStatus(int super.rowCount, this.status) : super.rowCount();
+
+  final RowCountStatus status;
+}
+
+/// Count evidence without adding requirements to existing implementers.
+extension QueryResultCountEvidence on QueryResultMultiItem {
+  /// Null for cursors. Older engines cannot distinguish zero from no count.
+  RowCountStatus? get rowCountStatus => switch (this) {
+        _CountWithStatus(:final status) => status,
+        _ => switch (rowCount) {
+            null => null,
+            > 0 => RowCountStatus.known,
+            _ => RowCountStatus.unavailable,
+          },
+      };
+
+  /// The reported count only when the driver provided a known value.
+  int? get knownRowCount =>
+      rowCountStatus == RowCountStatus.known ? rowCount : null;
 }
 
 /// One fetch batch from a streaming multi-result query.

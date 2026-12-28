@@ -132,7 +132,12 @@ impl Transaction {
                         cached.connection().set_autocommit(false).map_err(OdbcError::from)?;
                         manual_started = true;
                     }
-                    apply_isolation(cached.connection(), engine_id, isolation_level)?;
+                    let pg_read_only = engine_id == ENGINE_POSTGRES && access_mode.is_read_only();
+                    if pg_read_only {
+                        super::dialect_sql::begin_postgres_read_only(cached.connection(), isolation_level)?;
+                    } else {
+                        apply_isolation(cached.connection(), engine_id, isolation_level)?;
+                    }
                     let isolation_changes_session =
                         crate::engine::session_defaults::session_isolation_reset_sql(engine_id)
                             .is_some()
@@ -145,7 +150,9 @@ impl Transaction {
                     if isolation_changes_session {
                         cached.mark_session_isolation_dirty();
                     }
-                    apply_access_mode(cached.connection(), engine_id, access_mode)?;
+                    if !pg_read_only {
+                        apply_access_mode(cached.connection(), engine_id, access_mode)?;
+                    }
                     let applied = apply_lock_timeout(cached.connection(), engine_id, lock_timeout)?;
                     if applied && super::dialect_sql::lock_timeout_is_session_scoped(engine_id) {
                         cached.mark_session_lock_timeout_dirty();

@@ -10,7 +10,7 @@ import 'package:odbc_fast/domain/entities/odbc_metrics.dart'
     show PreparedStatementMetrics;
 import 'package:odbc_fast/domain/entities/result_encoding.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart'
-    show UnsupportedFeatureError;
+    show MalformedPayloadError, OdbcErrorDetails, UnsupportedFeatureError;
 import 'package:odbc_fast/infrastructure/native/bindings/ffi_buffer_helper.dart'
     show
         callWithBuffer,
@@ -24,6 +24,8 @@ import 'package:odbc_fast/infrastructure/native/bindings/native_byte_view.dart';
 import 'package:odbc_fast/infrastructure/native/bindings/odbc_bindings.dart'
     as bindings;
 import 'package:odbc_fast/infrastructure/native/bindings/sql_pointer_cache.dart';
+import 'package:odbc_fast/infrastructure/native/errors/bulk_diagnostic.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
 import 'package:odbc_fast/infrastructure/native/errors/structured_error.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/param_value.dart';
 
@@ -45,6 +47,34 @@ const int _errorBufferSize = 4096;
 
 /// Default chunk size for streaming queries (1000 rows).
 const int _defaultStreamChunkSize = 1000;
+
+// Keep the nullable low-level contract, but deliver decoding failures to
+// the owning repository or worker before any other FFI call can intervene.
+T? _decodeMetadata<T>(String operation, T Function() decode) {
+  try {
+    return decode();
+  } on FormatException catch (error, stack) {
+    NativeCallContext.record(
+      MalformedPayloadError(
+        message: 'Invalid response during $operation',
+        details: OdbcErrorDetails(
+          operation: operation,
+          cause: error,
+          stackTrace: stack,
+        ),
+      ),
+    );
+    return null;
+  }
+}
+
+Map<String, dynamic> _jsonObject(Uint8List bytes) {
+  final value = jsonDecode(utf8.decode(bytes));
+  if (value is! Map<String, dynamic>) {
+    throw const FormatException('Expected a JSON object');
+  }
+  return value;
+}
 
 /// Shared native state for [OdbcNative] mixins.
 abstract class _OdbcNativeState {
@@ -189,15 +219,18 @@ class OdbcNative extends _OdbcNativeState
       final code = _bindings.odbc_get_version(buf, bufSize, outWritten);
       if (code != 0) return null;
       final n = outWritten.value;
-      if (n == 0) return null;
-      final json = utf8.decode(buf.asTypedList(n));
-      final decoded = jsonDecode(json) as Map<String, dynamic>;
-      return {
-        'api': decoded['api'] as String? ?? '',
-        'abi': decoded['abi'] as String? ?? '',
-      };
-    } on Object catch (_) {
-      return null;
+      return _decodeMetadata('getVersion', () {
+        if (n == 0 || n > bufSize) {
+          throw const FormatException('Invalid version size');
+        }
+        final decoded = _jsonObject(buf.asTypedList(n));
+        final api = decoded['api'] ?? '';
+        final abi = decoded['abi'] ?? '';
+        if (api is! String || abi is! String || (api.isEmpty && abi.isEmpty)) {
+          throw const FormatException('Invalid version fields');
+        }
+        return {'api': api, 'abi': abi};
+      });
     } finally {
       malloc
         ..free(buf)

@@ -305,7 +305,12 @@ class TestOdbcBindings extends OdbcBindings {
     TestOdbcBindingsOverrides overrides = const TestOdbcBindingsOverrides(),
   })  : _capabilities = capabilities,
         _overrides = overrides,
-        super(library ?? loadOdbcLibrary());
+        // Keep the injected query handlers in control on newer engines.
+        super(
+          library ?? loadOdbcLibrary(),
+          enableCountEvidence: false,
+          enableBulkDiagnostics: false,
+        );
 
   final TestOdbcBindingsCapabilities _capabilities;
   final TestOdbcBindingsOverrides _overrides;
@@ -938,4 +943,17 @@ class TestOdbcBindings extends OdbcBindings {
   int odbc_stream_close(int streamId) =>
       _overrides.streamClose?.call(streamId) ??
       super.odbc_stream_close(streamId);
+}
+
+class InvalidVersionBindings extends TestOdbcBindings {
+  @override
+  int odbc_get_version(
+    ffi.Pointer<ffi.Uint8> buffer,
+    int bufferLen,
+    ffi.Pointer<ffi.Uint32> outWritten,
+  ) {
+    buffer.value = 255;
+    outWritten.value = 1;
+    return 0;
+  }
 }

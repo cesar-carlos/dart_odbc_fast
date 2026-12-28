@@ -26,6 +26,11 @@ jobs:
       - name: Validate documentation and agent indexes
         run: python3 scripts/check_indexes.py
 
+      - name: Check error propagation
+        run: |
+          python3 scripts/test_error_contracts.py
+          python3 scripts/check_error_contracts.py
+
       - name: Test index checks
         run: python3 scripts/test_check_indexes.py
 

@@ -56,7 +56,10 @@ abstract class _NativeOdbcState {
     int? nativeConnectionId,
   }) {
     nativeConnectionId ??= NativeCallContext.current?.nativeConnectionId;
+    final previous = NativeCallContext.current?.failure;
     final result = NativeCallContext.invoke(call);
+    // A diagnostic supplied with this call takes precedence over global state.
+    if (!identical(previous, NativeCallContext.current?.failure)) return result;
     if (NativeCallContext.current == null || !failed(result)) return result;
     if (result == null &&
         (operation.startsWith('executeAsyncStart') ||
@@ -74,21 +77,36 @@ abstract class _NativeOdbcState {
       details: OdbcErrorDetails(
         operation: operation,
         connectionId: nativeConnectionId?.toString(),
+        // Older engines only report a global error after parallel writes.
+        // A negative return cannot prove that every chunk rolled back.
+        outcomeUnknown: operation == 'bulkInsertParallel',
         code: operation == 'streamClose' || operation == 'asyncFree'
             ? OdbcErrorCode.cleanup
             : null,
       ),
     );
     try {
-      final structured = nativeConnectionId == null
+      var structured = nativeConnectionId == null
           ? _connection.getStructuredError()
           : _connection.getStructuredErrorForConnection(nativeConnectionId);
+      // Older engines publish cancellation only in the global slot.
+      // Never attach a different statement's unrelated diagnostic.
+      if (operation == 'cancelStatement' &&
+          nativeConnectionId != null &&
+          structured?.nativeCode != 5001) {
+        final legacy = _connection.getStructuredError();
+        structured = legacy?.nativeCode == 5001 ? legacy : null;
+      }
+      final missingBulkCodes = operation == 'bulkInsertParallel' &&
+          structured != null &&
+          structured.sqlState.every((byte) => byte == 0) &&
+          structured.nativeCode == 0;
       final message = (structured?.message ?? _connection.getError()).trim();
       error = QueryError(
         message:
             message.isEmpty || message == 'No error' ? error.message : message,
-        sqlState: structured?.sqlStateString,
-        nativeCode: structured?.nativeCode,
+        sqlState: missingBulkCodes ? null : structured?.sqlStateString,
+        nativeCode: missingBulkCodes ? null : structured?.nativeCode,
         details: error.details,
       );
     } on Object catch (diagnosticError, stack) {

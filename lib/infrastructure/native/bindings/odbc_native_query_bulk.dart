@@ -53,6 +53,42 @@ mixin _OdbcNativeQueryBulk on _OdbcNativeState, _OdbcNativeHelpers {
     Uint8List dataBuffer,
     int parallelism,
   ) {
+    final diagnosticCall = _bindings.parallelWithDiagnostics;
+    // Direct low-level callers use the legacy last-error slot. Repository
+    // and worker calls own a context and can consume structured reports.
+    if (diagnosticCall != null && NativeCallContext.current != null) {
+      const capacity = 64 * 1024;
+      final rows = _bulkRowsInsertedPtr();
+      final output = calloc<ffi.Uint8>(capacity);
+      try {
+        return _withByteBuffer(dataBuffer, (ptr) {
+              final status = diagnosticCall(
+                poolId,
+                ptr,
+                dataBuffer.length,
+                parallelism,
+                rows,
+                output,
+                capacity,
+              );
+              if (status == 0) return rows.value;
+              if (status > 0) {
+                NativeCallContext.record(
+                  decodeBulkDiagnostic(
+                    output.asTypedList(capacity),
+                    status,
+                    rows.value,
+                    parallelism,
+                  ),
+                );
+              }
+              return -1;
+            }) ??
+            -1;
+      } finally {
+        calloc.free(output);
+      }
+    }
     final tablePtr = _sqlCache.acquire(table);
     final colPtrs = malloc<ffi.Pointer<bindings.Utf8>>(columns.length);
     try {
