@@ -1,4 +1,4 @@
-# E2E tests against PostgreSQL, MySQL, SQL Server, and SQLite.
+# E2E tests against PostgreSQL, MySQL, Oracle, SQL Server, and SQLite.
 # Runs on workflow_dispatch or push to main when native/** changes.
 
 name: E2E Multi-DB
@@ -11,6 +11,8 @@ on:
       - "native/**"
       - "docker/**"
       - ".github/workflows/e2e_multidb.yml"
+      - "scripts/run_multidb_ci.py"
+      - "scripts/test_multidb_ci.py"
 
 jobs:
   e2e-sqlite:
@@ -26,17 +28,19 @@ jobs:
         with:
           workspaces: |
             native -> target
+      - name: Verify E2E result checks
+        run: python3 scripts/test_multidb_ci.py
       - name: Install ODBC and SQLite driver
         run: |
           sudo apt-get update
           sudo apt-get install -y unixodbc unixodbc-dev libclang-dev llvm libsqliteodbc
-          odbcinst -q -d || true
+          odbcinst -q -d -n SQLite3
       - name: Run E2E (SQLite)
         env:
           ENABLE_E2E_TESTS: "1"
           ODBC_TEST_DB: "sqlite"
           SQLITE_TEST_DATABASE: "/tmp/odbc_test.db"
-        run: cd native && cargo test e2e_multi_db -- --nocapture
+        run: python3 scripts/run_multidb_ci.py SQLite
 
   e2e-postgres:
     runs-on: ubuntu-latest
@@ -73,12 +77,11 @@ jobs:
         env:
           ENABLE_E2E_TESTS: "1"
           ODBC_TEST_DSN: "Driver={PostgreSQL Unicode};Server=localhost;Port=5432;Database=odbc_test;Uid=postgres;Pwd=postgres;"
-        run: cd native && cargo test e2e_multi_db -- --nocapture
+        run: python3 scripts/run_multidb_ci.py PostgreSQL
 
   e2e-mysql:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     services:
       mysql:
         image: mysql:8.0
@@ -102,23 +105,21 @@ jobs:
         with:
           workspaces: |
             native -> target
-      - name: Install ODBC and MySQL driver
+      # Match Dockerfile.test-runner. Use an explicit alias so the test
+      # helper identifies the MySQL server even with the MariaDB driver.
+      - name: Install ODBC driver for MySQL
         run: |
           sudo apt-get update
-          sudo apt-get install -y unixodbc unixodbc-dev libclang-dev llvm wget
-          wget -q "https://dev.mysql.com/get/mysql-apt-config_0.8.29-1_all.deb" -O /tmp/mysql-apt.deb || true
-          if [ -f /tmp/mysql-apt.deb ]; then
-            echo "mysql-apt-config mysql-apt-config/select-product select mysql-tools" | sudo debconf-set-selections
-            sudo DEBIAN_FRONTEND=noninteractive dpkg -i /tmp/mysql-apt.deb || sudo apt-get install -f -y
-            sudo apt-get update || true
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y mysql-connector-odbc || true
-          fi
-          odbcinst -q -d || true
+          sudo apt-get install -y unixodbc unixodbc-dev libclang-dev llvm odbc-mariadb
+          driver=$(dpkg -L odbc-mariadb | grep '/libmaodbc[.]so$')
+          test -f "$driver"
+          printf '[MariaDB ODBC for MySQL]\nDriver=%s\n' "$driver" | sudo tee -a /etc/odbcinst.ini
+          odbcinst -q -d -n "MariaDB ODBC for MySQL"
       - name: Run E2E (MySQL)
         env:
           ENABLE_E2E_TESTS: "1"
-          ODBC_TEST_DSN: "Driver={MySQL ODBC 8.0 Driver};Server=localhost;Port=3306;Database=odbc_test;User=root;Password=mysql;"
-        run: cd native && cargo test e2e_multi_db -- --nocapture
+          ODBC_TEST_DSN: "Driver={MariaDB ODBC for MySQL};Server=127.0.0.1;Port=3306;Database=odbc_test;UID=root;PWD=mysql;"
+        run: python3 scripts/run_multidb_ci.py MySQL
 
   e2e-oracle:
     runs-on: ubuntu-latest
@@ -131,7 +132,7 @@ jobs:
         env:
           ORACLE_PASSWORD: "OdbcTest123!"
         options: >-
-          --health-cmd "timeout 1 bash -c '</dev/tcp/localhost/1521' || exit 1"
+          --health-cmd "healthcheck.sh"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 30
@@ -157,20 +158,15 @@ jobs:
           sudo unzip -oq /tmp/ic-basiclite.zip -d /opt/oracle
           sudo unzip -oq /tmp/ic-odbc.zip -d /opt/oracle
           echo "/opt/oracle/instantclient_23_6" | sudo tee /etc/ld.so.conf.d/oracle-instantclient.conf > /dev/null
+          # Instant Client uses the pre-t64 SONAME on newer Ubuntu images.
+          if ! ldconfig -p | grep 'libaio[.]so[.]1 ' >/dev/null; then
+            aio=$(ldconfig -p | awk '/libaio[.]so[.]1t64 / {print $NF}')
+            test -f "$aio"
+            sudo ln -s "$aio" /opt/oracle/instantclient_23_6/libaio.so.1
+          fi
           sudo ldconfig
           printf "[Oracle Instant Client ODBC]\nDescription=Oracle Instant Client ODBC\nDriver=/opt/oracle/instantclient_23_6/libsqora.so.23.1\nSetup=/opt/oracle/instantclient_23_6/libsqorasb23.so\nFileUsage=1\n" | sudo tee -a /etc/odbcinst.ini > /dev/null
-          odbcinst -q -d || true
-      - name: Wait for Oracle
-        run: |
-          for i in $(seq 1 45); do
-            if (echo > /dev/tcp/localhost/1521) 2>/dev/null; then
-              echo "Oracle listener is reachable"
-              exit 0
-            fi
-            sleep 4
-          done
-          echo "Oracle service did not become ready in time"
-          exit 1
+          odbcinst -q -d -n "Oracle Instant Client ODBC"
       - name: Run E2E (Oracle)
         env:
           ENABLE_E2E_TESTS: "1"
@@ -181,7 +177,7 @@ jobs:
           ORACLE_TEST_USER: "system"
           ORACLE_TEST_PASSWORD: "OdbcTest123!"
           LD_LIBRARY_PATH: "/opt/oracle/instantclient_23_6"
-        run: cd native && cargo test e2e_multi_db -- --nocapture
+        run: python3 scripts/run_multidb_ci.py Oracle
 
   e2e-mssql:
     runs-on: ubuntu-latest
@@ -219,12 +215,12 @@ jobs:
         run: |
           sudo rm -f /usr/share/keyrings/microsoft-prod.gpg /etc/apt/sources.list.d/microsoft-prod.list
           curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
-          curl -fsSL https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
+          curl -fsSL "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list" | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
           sudo apt-get update
-          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 || sudo ACCEPT_EULA=Y apt-get install -y msodbcsql17
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18
       - name: Wait for SQL Server
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if (echo > /dev/tcp/localhost/1433) 2>/dev/null; then sleep 5; echo "Ready"; exit 0; fi
             sleep 2
           done
@@ -233,10 +229,10 @@ jobs:
         env:
           ENABLE_E2E_TESTS: "1"
           ODBC_TEST_DSN: "Driver={ODBC Driver 18 for SQL Server};Server=localhost,1433;Database=master;UID=sa;PWD=OdbcTest123!;TrustServerCertificate=yes;Encrypt=no;"
-        run: cd native && cargo test e2e_multi_db -- --nocapture
+        run: python3 scripts/run_multidb_ci.py SqlServer
       - name: Run BCP fallback E2E (sqlserver-bcp)
         env:
           ENABLE_E2E_TESTS: "1"
           ODBC_TEST_DSN: "Driver={ODBC Driver 18 for SQL Server};Server=localhost,1433;Database=master;UID=sa;PWD=OdbcTest123!;TrustServerCertificate=yes;Encrypt=no;"
           BCP_E2E_ROWS: "1000"
-        run: cd native && cargo test --features sqlserver-bcp e2e_bcp -- --nocapture
+        run: python3 scripts/run_multidb_ci.py BCP
