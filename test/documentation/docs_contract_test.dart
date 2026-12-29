@@ -164,17 +164,36 @@ void main() {
     });
 
     test('should_ship_codecov_threshold_and_ci_coverage_configs', () {
-      // PR4.1: ensure the CI hardening configs ship alongside their docs so
-      // future edits don't drop one of them silently.
-      final codecov = _readRepoFile('.codecov.yml');
-      expect(codecov, contains('target: 80%'));
-      expect(codecov, contains('project'));
-      expect(codecov, contains('patch'));
-      expect(codecov, contains('if_not_found: failure'));
+      String config(String path) =>
+          _readRepoFile(path).replaceAll(RegExp(r'\s+'), ' ');
 
-      final ci = _readRepoFile('.github/workflows/ci.yml');
+      final codecov = config('.codecov.yml');
+      final ci = config('.github/workflows/ci.yml');
+      expect(codecov, contains('project: default: false'));
+      expect(
+        codecov,
+        contains('patch: default: target: 90% if_not_found: failure'),
+      );
       expect(ci, contains('secrets.CODECOV_TOKEN'));
-      expect(ci, contains('disable_search: true'));
+      for (final (flag, report) in const [
+        ('dart', 'coverage/lcov.info'),
+        ('rust', 'native/coverage/lcov.info'),
+      ]) {
+        expect(
+          codecov,
+          contains(
+            '$flag: flags: [$flag] target: 85% threshold: 0% '
+            'if_not_found: failure',
+          ),
+        );
+        expect(
+          ci,
+          contains(
+            'files: $report flags: $flag disable_search: true '
+            'fail_ci_if_error: true',
+          ),
+        );
+      }
     });
 
     test('should_not_reintroduce_known_stale_feature_phrases', () {
