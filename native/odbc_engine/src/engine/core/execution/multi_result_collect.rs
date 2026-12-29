@@ -94,19 +94,6 @@ fn nocount_status<S: AsStatementRef>(stmt: &mut S) -> Option<bool> {
     }
 }
 
-/// First MULT item after execute when the bound-params path may have read rows.
-pub(super) fn bound_params_first_multi_item(
-    had_initial_cursor: bool,
-    row_count_when_no_cursor: i64,
-    result_set_body: Vec<u8>,
-) -> MultiResultItem {
-    if had_initial_cursor {
-        MultiResultItem::ResultSet(result_set_body)
-    } else {
-        MultiResultItem::RowCount(row_count_when_no_cursor)
-    }
-}
-
 /// After the first encoded cursor, reserve room for a few similar siblings so
 /// small multi-result batches avoid realloc cascades in [`MultiResultWriter`].
 fn push_first_or_next_result_set(writer: &mut MultiResultWriter, encoded: Vec<u8>) -> Result<()> {
@@ -245,6 +232,19 @@ impl ExecutionEngine {
         finish_buffer(writer, counts)
     }
 
+    fn drive_more_results<S: AsStatementRef>(
+        &self,
+        stmt: &mut S,
+        writer: &mut MultiResultWriter,
+        fetch_size: Option<u32>,
+        source: Option<&Connection<'static>>,
+    ) -> Result<()> {
+        self.visit_more_results(stmt, fetch_size, source, |item| match item {
+            MultiResultItem::ResultSet(bytes) => push_first_or_next_result_set(writer, bytes),
+            MultiResultItem::RowCount(count) => writer.push_row_count(count),
+        })
+    }
+
     /// Walk every additional result set produced by `stmt` after the first
     /// one was encoded by the caller. Drives `Statement::more_results` (raw
     /// `SQLMoreResults`) so we keep advancing regardless of whether each
@@ -258,12 +258,12 @@ impl ExecutionEngine {
     /// 2. row-count → row-count → row-count         (now collects all)
     /// 3. row-count → cursor                        ← was broken
     /// 4. cursor → row-count                        ← was broken
-    pub(super) fn drive_more_results<S>(
+    pub(super) fn visit_more_results<S>(
         &self,
         stmt: &mut S,
-        writer: &mut MultiResultWriter,
         fetch_size: Option<u32>,
         source: Option<&Connection<'static>>,
+        mut push: impl FnMut(MultiResultItem) -> Result<()>,
     ) -> Result<()>
     where
         S: AsStatementRef,
@@ -315,7 +315,7 @@ impl ExecutionEngine {
                 // `SQLCloseCursor`.
                 let cursor = unsafe { CursorImpl::new(stmt.as_stmt_ref()) };
                 let (encoded, cursor) = self.encode_cursor_owned(cursor, fetch_size)?;
-                push_first_or_next_result_set(writer, encoded)?;
+                push(MultiResultItem::ResultSet(encoded))?;
                 let _stmt_ref = cursor.into_stmt();
             } else {
                 let rc = stmt
@@ -323,7 +323,11 @@ impl ExecutionEngine {
                     .row_count()
                     .into_result(&stmt.as_stmt_ref())
                     .map_err(OdbcError::from)?;
-                writer.push_row_count(classify_count(stmt, Some(rc as i64), source))?;
+                push(MultiResultItem::RowCount(classify_count(
+                    stmt,
+                    Some(rc as i64),
+                    source,
+                )))?;
             }
         }
     }

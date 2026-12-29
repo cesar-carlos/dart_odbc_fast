@@ -1,3 +1,4 @@
+mod bound_results;
 mod multi_result_collect;
 mod param_binding;
 pub(crate) mod result_encoding;
@@ -11,8 +12,8 @@ use crate::observability::{Metrics, SpanGuard, StructuredLogger, Tracer};
 use crate::plugins::{DriverPlugin, PluginRegistry};
 use crate::protocol::bound_param::BoundParam;
 use crate::protocol::{
-    decode_multi, param_values_to_input_params, param_values_to_input_params_with_descriptions,
-    try_encode_multi, MultiResultWriter, ParamValue, RowBuffer, RowBufferEncoder,
+    param_values_to_input_params, param_values_to_input_params_with_descriptions, ParamValue,
+    RowBuffer, RowBufferEncoder,
 };
 use crate::security::AuditLogger;
 use log::Level;
@@ -20,9 +21,10 @@ use odbc_api::Connection;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
+use bound_results::BoundResults;
 #[cfg(test)]
 use multi_result_collect::is_no_more_results;
-use multi_result_collect::{bound_params_first_multi_item, odbc_row_count_i64};
+use multi_result_collect::odbc_row_count_i64;
 use param_binding::{ensure_ref_cursor_oracle_only, plan_query_input, QueryInputPlan};
 #[cfg(test)]
 use param_binding::{
@@ -349,52 +351,18 @@ impl ExecutionEngine {
                 None
             };
 
-            // Drain remaining batches so drivers that defer `OUTPUT` values until
-            // `SQLMoreResults` is exhausted (notably SQL Server) expose bound OUT buffers.
-            //
-            // When the drain is empty (typical single-RS procedure) the wire format is
-            // unchanged: `[single ODBC/columnar payload][optional OUT1]`.
-            //
-            // When additional result sets or row-counts are present (e.g. a stored
-            // procedure that executes DML *and* returns SELECT result sets before its
-            // `OUTPUT` parameters are populated), we emit a `MULT` envelope containing
-            // every item (first + drain) followed by the `OUT1` trailer. The Dart
-            // `_parseBufferToQueryResult` detects the leading `MULT` magic and routes
-            // accordingly so existing callers that only use the first result set keep
-            // working without change.
-            let mut drain_writer = MultiResultWriter::new();
-            self.drive_more_results(&mut prealloc, &mut drain_writer, None, None)?;
-
             coalesce_for_json_rows(&mut row_buffer);
+            let body =
+                encode_query_result_payload(row_buffer, self.use_columnar, self.use_compression)?;
+            let mut results = BoundResults::Single {
+                body,
+                count: initial_rc,
+            };
+            self.visit_more_results(&mut prealloc, None, None, |item| results.push(item))?;
 
+            // Drivers may defer OUT values until SQLMoreResults is exhausted.
             let out_vals = odbc_params.output_footer_values();
-
-            if drain_writer.item_count() == 0 {
-                // Fast path: single result set — preserve the original wire format.
-                let body = encode_query_result_payload(
-                    row_buffer,
-                    self.use_columnar,
-                    self.use_compression,
-                )?;
-                RowBufferEncoder::append_output_footer_result(body, &out_vals)
-            } else {
-                // Multi-result path: wrap every item in a MULT envelope, then append OUT1.
-                let first_body = encode_query_result_payload(
-                    row_buffer,
-                    self.use_columnar,
-                    self.use_compression,
-                )?;
-                let drain = decode_multi(&drain_writer.finish()?)?;
-                let first_item = match initial_rc {
-                    Some(rc) => bound_params_first_multi_item(false, rc, first_body),
-                    None => bound_params_first_multi_item(true, 0, first_body),
-                };
-                let mut all_items = Vec::with_capacity(1 + drain.len());
-                all_items.push(first_item);
-                all_items.extend(drain);
-                let multi_body = try_encode_multi(&all_items)?;
-                RowBufferEncoder::append_output_footer_result(multi_body, &out_vals)
-            }
+            RowBufferEncoder::append_output_footer_result(results.finish()?, &out_vals)
         })();
 
         self.metrics.record_query(start_time.elapsed());

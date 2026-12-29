@@ -38,6 +38,8 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
     );
   }
 
+  var temporal = false;
+  List<ProtocolTextCache?>? labels;
   final columns = <ColumnMetadata>[];
   final columnTypes = List<OdbcType>.filled(columnCount, OdbcType.varchar);
   for (var i = 0; i < columnCount; i++) {
@@ -45,12 +47,18 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
     final nameLen = reader.readUint16();
     final name = reader.readString(nameLen);
     columns.add(ColumnMetadata(name: name, odbcType: odbcType));
-    columnTypes[i] = OdbcType.fromDiscriminant(odbcType);
+    final type = OdbcType.fromDiscriminant(odbcType);
+    columnTypes[i] = type;
+    if (type == OdbcType.timestamp || type == OdbcType.date) {
+      temporal = true;
+    } else if ((type == OdbcType.varchar || type == OdbcType.nVarchar) &&
+        !binaryProtocolLazyStringsActive) {
+      labels ??= List<ProtocolTextCache?>.filled(columnCount, null);
+      labels[i] = ProtocolTextCache();
+    }
   }
 
   // Retain only short, successfully decoded values in this frame.
-  final temporal = columnTypes
-      .any((type) => type == OdbcType.timestamp || type == OdbcType.date);
   final previous =
       temporal ? List<(Uint8List, DateTime)?>.filled(columnCount, null) : null;
   final hours = temporal
@@ -59,11 +67,8 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
             if (type == OdbcType.timestamp) TimestampHour() else null,
         ]
       : null;
-  final rows = List<List<dynamic>>.generate(
-    rowCount,
-    (_) => List<dynamic>.filled(columnCount, null),
-  );
-  for (var r = 0; r < rowCount; r++) {
+  final rows = List<List<dynamic>>.generate(rowCount, (_) {
+    final row = List<dynamic>.filled(columnCount, null);
     for (var c = 0; c < columnCount; c++) {
       final isNull = reader.readUint8();
       if (isNull != 1) {
@@ -72,16 +77,21 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
         // Decode fixed-width integers from the frame ByteData by offset so
         // we do not allocate a ByteData view per cell.
         if (type == OdbcType.integer && cellLen >= 4) {
-          rows[r][c] = reader.readInt32Le();
+          row[c] = reader.readInt32Le();
           if (cellLen > 4) {
             reader.skip(cellLen - 4);
           }
         } else if (type == OdbcType.bigInt && cellLen >= 8) {
-          rows[r][c] = reader.readInt64Le();
+          row[c] = reader.readInt64Le();
           if (cellLen > 8) {
             reader.skip(cellLen - 8);
           }
         } else {
+          final label = labels?[c];
+          if (label != null) {
+            row[c] = reader.readText(cellLen, label);
+            continue;
+          }
           final cellBytes = reader.readBytes(cellLen);
           if (previous != null &&
               (type == OdbcType.timestamp || type == OdbcType.date) &&
@@ -91,20 +101,21 @@ ParsedRowBuffer parseRowMajorV1(Uint8List data) {
               final cached =
                   reuseTemporalCell(cellBytes, last.$1, last.$2, hours?[c]);
               if (cached != null) {
-                rows[r][c] = cached;
+                row[c] = cached;
                 continue;
               }
             }
             final value = decodeProtocolCell(cellBytes, columns[c].odbcType);
             if (value is DateTime) previous[c] = (cellBytes, value);
-            rows[r][c] = value;
+            row[c] = value;
           } else {
-            rows[r][c] = decodeProtocolCell(cellBytes, columns[c].odbcType);
+            row[c] = decodeProtocolCell(cellBytes, columns[c].odbcType);
           }
         }
       }
     }
-  }
+    return row;
+  });
 
   return ParsedRowBuffer(
     columns: columns,

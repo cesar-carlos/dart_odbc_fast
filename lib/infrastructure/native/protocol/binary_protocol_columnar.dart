@@ -784,6 +784,10 @@ void fillColumnarRowsIntoRowBuffer({
 }) {
   final odbc = OdbcType.fromDiscriminant(odbcType);
   final bd = ByteData.sublistView(raw);
+  final labels = !binaryProtocolLazyStringsActive &&
+          (odbc == OdbcType.varchar || odbc == OdbcType.nVarchar)
+      ? ProtocolTextCache()
+      : null;
   var p = 0;
   final rowCount = rows.length;
   for (var i = 0; i < rowCount; i++) {
@@ -825,33 +829,17 @@ void fillColumnarRowsIntoRowBuffer({
         if (p + bl > raw.length) {
           throw const FormatException('Columnar v2: varchar data truncated');
         }
-        final bytes = Uint8List.sublistView(raw, p, p + bl);
-        p += bl;
-        rows[i][columnIndex] = decodeProtocolCell(bytes, odbcType);
+        final end = p + bl;
+        rows[i][columnIndex] = labels == null
+            ? decodeProtocolCell(Uint8List.sublistView(raw, p, end), odbcType)
+            : labels.decode(raw, bd, p, end);
+        p = end;
       }
     }
   }
   if (p != raw.length) {
     throw const FormatException('Columnar v2: raw not fully consumed');
   }
-}
-
-bool _sameText(ByteData data, int a, int b, int size) {
-  var x = a;
-  var y = b;
-  var len = size;
-  while (len >= 8) {
-    x -= 8;
-    y -= 8;
-    if (data.getUint64(x, Endian.host) != data.getUint64(y, Endian.host)) {
-      return false;
-    }
-    len -= 8;
-  }
-  while (len-- > 0) {
-    if (data.getUint8(--x) != data.getUint8(--y)) return false;
-  }
-  return true;
 }
 
 TypedColumnObject<bool> _decodeBooleans(
@@ -933,7 +921,7 @@ TypedColumnObject<String> _decodeStrings(
     }
     if (len != previousLength ||
         len > maxLabelBytes ||
-        !_sameText(bd, previousEnd, end, len)) {
+        !sameProtocolText(bd, previousEnd, end, len)) {
       label = decoder.convert(raw, p, end);
       previousLength = len;
       previousEnd = end;

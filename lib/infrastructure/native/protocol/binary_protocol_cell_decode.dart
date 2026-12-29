@@ -220,3 +220,63 @@ final class TimestampHour {
     );
   }
 }
+
+/// Compare equal-length slices ending at byte offsets [a] and [b].
+bool sameProtocolText(ByteData data, int a, int b, int size) {
+  var x = a;
+  var y = b;
+  var len = size;
+  while (len >= 8) {
+    x -= 8;
+    y -= 8;
+    if (data.getUint64(x, Endian.host) != data.getUint64(y, Endian.host)) {
+      return false;
+    }
+    len -= 8;
+  }
+  while (len-- > 0) {
+    if (data.getUint8(--x) != data.getUint8(--y)) return false;
+  }
+  return true;
+}
+
+/// Reuse at most one short eager label per column within a single frame.
+/// Byte positions refer to the validated range in the same buffer.
+final class ProtocolTextCache {
+  static const _maxLabelBytes = 128;
+  static const _decoder = Utf8Decoder(allowMalformed: true);
+  int _lastEnd = 0;
+  int _lastLength = -1;
+  String _lastValue = '';
+
+  String decode(Uint8List data, ByteData bytes, int start, int end) {
+    final length = end - start;
+    if (length == _lastLength &&
+        sameProtocolText(bytes, _lastEnd, end, length)) {
+      return _lastValue;
+    }
+    final value = _isAscii(bytes, start, end)
+        ? String.fromCharCodes(data, start, end)
+        : _decoder.convert(Uint8List.sublistView(data, start, end));
+    if (length <= _maxLabelBytes) {
+      _lastEnd = end;
+      _lastLength = length;
+      _lastValue = value;
+    }
+    return value;
+  }
+
+  bool _isAscii(ByteData bytes, int start, int end) {
+    const highBits = (0x80808080 << 32) | 0x80808080;
+    var i = start;
+    for (; i + 8 <= end; i += 8) {
+      if (bytes.getUint64(i, Endian.host) & highBits != 0) {
+        return false;
+      }
+    }
+    for (; i < end; i++) {
+      if (bytes.getUint8(i) > 127) return false;
+    }
+    return true;
+  }
+}

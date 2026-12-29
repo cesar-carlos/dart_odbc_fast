@@ -1,5 +1,60 @@
 # Performance & Reliability Notes
 
+## 5.3.2 measurements against 5.3.1 at `9a72fd9`
+
+[Results, p95, intervals, build details and controls](../benchmarks/results/perf532.json)
+cover x64 Windows and Ubuntu 22.04 on Docker Desktop with WSL2 on one host.
+Both clients used Dart 3.14.3 AOT and Rust 1.93.0 release builds. Values
+below are median microseconds per operation, baseline → candidate. Percentages
+are median changes within matched pairs. Negative values mean less time.
+
+| Operation | Windows | Linux |
+| --- | ---: | ---: |
+| Read 8,192 rows of repeated UTF-8 labels | 2,534 → 554 (−78.4%) | 2,830 → 563 (−80.0%) |
+| Read 8,192 rows of integers | 221 → 156 (−28.9%) | 241 → 173 (−27.8%) |
+| Build bulk payload for 8,192 repeated labels | 938 → 188 (−79.4%) | 983 → 210 (−78.4%) |
+| Assemble 128 results of 16 KiB with counts and OUT1 | 2,195 → 896 (−58.5%) | 265 → 91 (−66.3%) |
+| SQL Server procedure, 8 sets of 512 rows and an OUT value | 6,636 → 5,599 (−17.4%) | 2,708 → 2,440 (−11.9%) |
+
+The first four rows isolate client work with 70 pairs per case. Bulk timing
+ends before insertion. The Rust harness compares the previous drain and
+re-encode algorithm with the new writer and checks every byte. The procedure
+measures 30 pairs from execution through Dart parsing. Each order used six
+warm-ups for isolated work and five for live queries. Validation ran outside
+the timer. The live matrix used disposable PostgreSQL, SQL Server, MySQL,
+Oracle and SQLite databases. Results depend on driver, data and connection.
+
+### Connection effects
+
+In the initial SQL Server runs, 8,192-row text queries took 20–63% longer
+with the candidate in the second client position, despite faster Dart
+decoding. Running two identical baseline clients on Windows also produced
+a 52% difference for compressed text. Reopening connections every three
+queries produced intervals spanning zero for both text modes on both systems.
+
+The crossover controls compare the same launch position and sample number
+across opposite client launches. Across both execution orders, SQL Server
+text queries took 9.1–14.7% less time on Windows and 5.0–10.3% less on
+Linux. Compressed text took 5.2–10.5% and 8.9–14.7% less, respectively.
+An initial 4.7% slowdown for 512 Oracle rows on Linux did not reproduce
+consistently. These are session-sensitive results. The nominal 95% intervals
+treat samples as independent and do not adjust for multiple comparisons.
+
+### Reproduction
+
+Use separate trees and target directories. Run `dart pub get` in each tree
+and `cargo build --release --locked -p odbc_engine` in each `native/`.
+From the candidate root, substitute absolute paths for the arguments below.
+For the second command set `ODBC_TEST_DSN` to a disposable database and
+`ODBC_BENCH_DB` to `postgres`, `mssql`, `mysql`, `oracle` or `sqlite`.
+SQL Server uses a session-local temporary procedure. Use a fresh output
+directory per control with `ODBC_BENCH_ROTATE=1` or `ODBC_BENCH_CONTROL=1`.
+
+```sh
+python benchmarks/perf532.py OLD_ROOT OUT
+python benchmarks/perf532.py OLD_ROOT OUT OLD_NATIVE_LIBRARY NEW_NATIVE_LIBRARY
+```
+
 ## 5.1.1 measurements against 5.1.0
 
 [Paired results, p95, intervals and environment](../benchmarks/results/perf511.json)

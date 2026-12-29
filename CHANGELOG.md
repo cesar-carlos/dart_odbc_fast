@@ -5,6 +5,22 @@ Versions: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
+## [5.3.2] - Unreleased
+
+### Performance
+
+- Row-major queries now fill each row as it is allocated. Queries that
+  return rows now reuse short text labels within each column and read ASCII
+  directly from the result buffer, including after columnar decompression.
+  Lazy strings keep their existing behavior.
+- Bulk inserts reuse UTF-8 bytes for repeated strings within a column and
+  avoid writing redundant padding in legacy buffers.
+- Stored procedures with output parameters now assemble multiple results
+  in one pass, preserving the order of result sets, row counts and outputs.
+
+The public Dart API, native ABI and wire formats are unchanged. Use the
+matching 5.3.2 engine for the stored procedure optimization.
+
 ## [5.3.1] - 2026-12-28
 
 ### Fixed

@@ -629,16 +629,51 @@ fn should_map_odbc_row_count_none_to_zero() {
 }
 
 #[test]
-fn should_build_bound_params_first_item_as_row_count_when_no_cursor() {
-    let item = bound_params_first_multi_item(false, 7, vec![1, 2, 3]);
-    assert_eq!(item, MultiResultItem::RowCount(7));
+fn should_preserve_single_result_framing_when_no_more_results() {
+    for count in [None, Some(0), Some(7)] {
+        let body = vec![9, 8, 7];
+        let results = BoundResults::Single {
+            body: body.clone(),
+            count,
+        };
+        assert_eq!(results.finish().expect("single"), body);
+    }
 }
 
 #[test]
-fn should_build_bound_params_first_item_as_result_set_when_cursor_present() {
-    let body = vec![9, 8, 7];
-    let item = bound_params_first_multi_item(true, 0, body.clone());
-    assert_eq!(item, MultiResultItem::ResultSet(body));
+fn should_preserve_initial_count_or_cursor_and_all_output_bytes() {
+    use crate::protocol::{decode_multi, try_encode_multi};
+    for count in [None, Some(0), Some(7)] {
+        for first_extra in [
+            MultiResultItem::ResultSet(vec![]),
+            MultiResultItem::RowCount(-1),
+        ] {
+            let body = vec![9, 8, 7];
+            let mut results = BoundResults::Single {
+                body: body.clone(),
+                count,
+            };
+            let items = [
+                count.map_or(MultiResultItem::ResultSet(body), MultiResultItem::RowCount),
+                first_extra,
+                MultiResultItem::ResultSet(vec![0; 65536]),
+                MultiResultItem::RowCount(3),
+            ];
+            for item in &items[1..] {
+                results.push(item.clone()).expect("additional result");
+            }
+            let outputs = [ParamValue::Integer(42), ParamValue::Null];
+            let with_out = |buffer| {
+                RowBufferEncoder::append_output_footer_result(buffer, &outputs).expect("OUT1")
+            };
+            let actual = with_out(results.finish().expect("MULT"));
+            assert_eq!(
+                actual,
+                with_out(try_encode_multi(&items).expect("reference"))
+            );
+            assert_eq!(decode_multi(&actual).expect("read back"), items);
+        }
+    }
 }
 
 #[test]

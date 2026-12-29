@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol_cell_decode.dart';
+
 const Endian binaryProtocolLittleEndian = Endian.little;
 
 /// Internal buffer reader for parsing binary protocol data.
@@ -30,6 +32,16 @@ class BinaryProtocolBufferReader {
     final bytes = Uint8List.sublistView(_data, _offset, _offset + length);
     _offset += length;
     return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  String readText(int length, ProtocolTextCache previous) {
+    final start = _offset;
+    final end = start + length;
+    if (end > _data.length) {
+      throw const FormatException('Truncated row-major text cell');
+    }
+    _offset = end;
+    return previous.decode(_data, _byteData, start, end);
   }
 
   Uint8List readBytes(int length) {

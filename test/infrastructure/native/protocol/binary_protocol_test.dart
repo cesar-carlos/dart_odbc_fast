@@ -12,6 +12,68 @@ import 'package:test/test.dart';
 
 void main() {
   group('BinaryProtocolParser', () {
+    test('should_preserve_labels_when_columns_repeat_or_change_in_a_view', () {
+      final labels = [
+        '',
+        'a',
+        'abcdefg',
+        'abcdefgh',
+        'abcdefghi',
+        'ação',
+        '東京🌳',
+        'x' * 128,
+        'y' * 129,
+        'a' * 128,
+        'b' * 129,
+      ];
+      final rows = <List<String?>>[
+        for (final label in labels) ...[
+          [label, 'other$label'],
+          [null, null],
+          [label, 'other$label'],
+          ['z$label', 'other$label'],
+        ],
+      ];
+      for (final encode in [_createTestBuffer, _createColumnarV2Buffer]) {
+        final frame = encode(
+          columns: const [(name: 'a', type: 1), (name: 'b', type: 8)],
+          rows: [
+            for (final row in rows)
+              [
+                for (final v in row)
+                  if (v == null) null else utf8.encode(v),
+              ],
+          ],
+        );
+        final outer = Uint8List(frame.length + 12)..setAll(5, frame);
+        final view = Uint8List.sublistView(outer, 5, frame.length + 5);
+        expect(BinaryProtocolParser.parse(view).rows, rows);
+        expect(
+          BinaryProtocolParser.parse(view, lazyStrings: true).rows[4][0],
+          isA<LazyString>(),
+        );
+      }
+    });
+
+    test('should_preserve_malformed_utf8_and_reject_truncated_labels', () {
+      final frame = _createTestBuffer(
+        columns: const [(name: 'a', type: 1)],
+        rows: [
+          for (var i = 0; i < 2; i++)
+            [
+              <int>[0xff, 0x41],
+            ],
+        ],
+      );
+      expect(BinaryProtocolParser.parse(frame).rows, [
+        ['�A'],
+        ['�A'],
+      ]);
+      ByteData.sublistView(frame)
+          .setUint32(frame.length - 6, 99, Endian.little);
+      expect(() => BinaryProtocolParser.parse(frame), throwsFormatException);
+    });
+
     test(
         'should_preserve_empty_binary_null_and_embedded_zeros_in_typed_columns',
         () {

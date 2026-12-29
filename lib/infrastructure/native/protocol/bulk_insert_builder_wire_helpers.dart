@@ -34,9 +34,10 @@ final class _WriteCursor {
     offset += bytes.length;
   }
 
-  void writeBytesRange(List<int> bytes, int start, int end) {
-    _out.setRange(offset, offset + (end - start), bytes, start);
-    offset += end - start;
+  void writePadded(List<int> bytes, int length, int width) {
+    _out.setRange(offset, offset + length, bytes);
+    // Each build writes once into a fresh zero-initialized Uint8List.
+    offset += width;
   }
 
   void writeU16Le(int v) {

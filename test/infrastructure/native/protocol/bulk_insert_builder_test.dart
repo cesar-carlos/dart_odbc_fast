@@ -5,6 +5,43 @@ import 'package:test/test.dart';
 
 /// Nullability validation tests for bulk insert behavior.
 void main() {
+  test('should_refresh_repeated_utf8_cells_across_nulls_and_builds', () {
+    final values = ['é', 'x', 'é', 'ê', ''];
+    final builder = BulkInsertBuilder()
+      ..table('t')
+      ..addColumnText(
+        's',
+        values,
+        nullable: true,
+        maxLen: 4,
+        isNull: [false, true, false, false, false],
+      );
+    final first = builder.build();
+    const eAcute = [2, 0, 0, 0, 195, 169];
+    const empty = [0, 0, 0, 0];
+    const eCircumflex = [2, 0, 0, 0, 195, 170];
+    // The second bit in the null bitmap distinguishes NULL from empty.
+    expect(first.sublist(32), [
+      2,
+      ...eAcute,
+      ...empty,
+      ...eAcute,
+      ...eCircumflex,
+      ...empty,
+    ]);
+    values[0] = 'xyz';
+    expect(builder.build().sublist(33, 40), [3, 0, 0, 0, 120, 121, 122]);
+    final legacy = builder.build(version: BulkPayloadVersion.legacy);
+    expect(legacy.sublist(24), [
+      2,
+      ...[120, 121, 122, 0],
+      ...empty,
+      ...[195, 169, 0, 0],
+      ...[195, 170, 0, 0],
+      ...empty,
+    ]);
+  });
+
   group('BulkTimestamp', () {
     test('fromDateTime maps millisecond and microsecond to fraction ns', () {
       final dt = DateTime.utc(2026, 5, 2, 12, 30, 45, 123, 456);

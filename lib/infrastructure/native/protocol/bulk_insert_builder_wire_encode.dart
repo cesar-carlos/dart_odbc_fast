@@ -153,14 +153,25 @@ mixin _BulkInsertWireEncode on _BulkInsertBuilderState {
       case BulkColumnType.text:
       case BulkColumnType.decimal:
         if (version == BulkPayloadVersion.v2) {
-          final cells = <Uint8List>[];
+          final empty = Uint8List(0);
+          final cells = List<Uint8List>.filled(rowCount, empty);
+          // Only immutable strings can share an encoding. Keep it local to
+          // this column and build because callers may change their input.
+          String? previous;
+          var encoded = empty;
           for (var r = 0; r < rowCount; r++) {
-            final v = _cellValue(colIndex, r);
-            final raw = _isCellNull(colIndex, r)
-                ? Uint8List(0)
-                : _encodeTextCellBytes(v);
-            cells.add(raw);
-            size += 4 + raw.length;
+            size += 4;
+            if (_isCellNull(colIndex, r)) continue;
+            final value = _cellValue(colIndex, r);
+            final bytes = value is String && value == previous
+                ? encoded
+                : _encodeTextCellBytes(value);
+            if (value is String) {
+              previous = value;
+              encoded = bytes;
+            }
+            cells[r] = bytes;
+            size += bytes.length;
           }
           cacheOut.add(cells);
           return size;
@@ -277,10 +288,7 @@ mixin _BulkInsertWireEncode on _BulkInsertBuilderState {
             raw = _encodeTextCellBytes(v);
           }
           final len = raw.length.clamp(0, maxLen);
-          w.writeBytesRange(raw, 0, len);
-          for (var i = len; i < maxLen; i++) {
-            w.writeByte(0);
-          }
+          w.writePadded(raw, len, maxLen);
         }
       case BulkColumnType.binary:
         if (nullBitmap != null) {
@@ -302,10 +310,7 @@ mixin _BulkInsertWireEncode on _BulkInsertBuilderState {
             raw = const <int>[];
           }
           final len = raw.length.clamp(0, maxLen);
-          w.writeBytesRange(raw, 0, len);
-          for (var i = len; i < maxLen; i++) {
-            w.writeByte(0);
-          }
+          w.writePadded(raw, len, maxLen);
         }
       case BulkColumnType.timestamp:
         if (nullBitmap != null) {
