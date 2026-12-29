@@ -568,7 +568,8 @@ fn test_execute_batch_optimized_more_than_five_params_with_null() {
     let odbc_conn = conn_arc.lock().unwrap();
 
     let executor = BatchExecutor::new(100, 10);
-    let sql = "SELECT ? AS a, ? AS b, ? AS c, ? AS d, ? AS e, ? AS f";
+    // SQL Server needs explicit parameter types for standalone NULL projections.
+    let sql = "SELECT CAST(? AS INT) AS a, CAST(? AS INT) AS b, CAST(? AS INT) AS c, CAST(? AS INT) AS d, CAST(? AS INT) AS e, CAST(? AS INT) AS f";
     let param_sets = vec![vec![
         BatchParam::Integer(1),
         BatchParam::Null,

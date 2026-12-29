@@ -925,7 +925,8 @@ fn test_exec_query_with_params_more_than_five_with_null() {
         ParamValue::Integer(5),
         ParamValue::Integer(6),
     ];
-    let sql = "SELECT ? AS a, ? AS b, ? AS c, ? AS d, ? AS e, ? AS f";
+    // SQL Server needs explicit parameter types for standalone NULL projections.
+    let sql = "SELECT CAST(? AS INT) AS a, CAST(? AS INT) AS b, CAST(? AS INT) AS c, CAST(? AS INT) AS d, CAST(? AS INT) AS e, CAST(? AS INT) AS f";
     let buffer = engine
         .execute_query_with_params(&odbc_conn, sql, &params)
         .expect("Failed to execute parameterized query with NULL among more than five params");
@@ -1195,7 +1196,8 @@ fn test_execute_multi_result_with_params_more_than_five_with_null() {
         ParamValue::Null,
         ParamValue::Integer(6),
     ];
-    let sql = "SELECT ? AS a, ? AS b, ? AS c; SELECT ? AS d, ? AS e, ? AS f;";
+    // SQL Server needs explicit parameter types for standalone NULL projections.
+    let sql = "SELECT CAST(? AS INT) AS a, CAST(? AS INT) AS b, CAST(? AS INT) AS c; SELECT CAST(? AS INT) AS d, CAST(? AS INT) AS e, CAST(? AS INT) AS f;";
     let buffer = engine
         .execute_multi_result_with_params(&odbc_conn, sql, &params)
         .expect("Failed to execute multi-result with NULL among more than five params");

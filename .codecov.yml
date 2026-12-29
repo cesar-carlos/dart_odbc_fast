@@ -1,40 +1,32 @@
-# Codecov configuration for `dart_odbc_fast`.
-#
-# Two coverage gates:
-#  - `project` — overall package coverage must stay >= 80%.
-#    A 1% drift band lets routine non-test PRs land without
-#    flapping the gate; bigger regressions fail the check.
-#  - `patch` — every PR's *new* code must hit >= 80% coverage.
-#    Keeps the regression direction always positive over time.
-#
-# `fail_ci_if_error` is set in the upload step (CI workflow), so a
-# failure to upload is a build failure too — no silent slips.
-#
-# Uploads require `CODECOV_TOKEN` in GitHub Actions secrets (see
-# doc/TESTING.md). `if_not_found: failure` keeps the gate honest when
-# no report is associated with a commit.
-
+# The CI line gates run independently of Codecov, including on fork PRs.
 coverage:
   precision: 2
   round: down
   status:
     project:
-      default:
-        target: 80%
-        threshold: 1%
+      default: false
+      dart:
+        flags: [dart]
+        target: 85%
+        threshold: 0%
         if_not_found: failure
-        if_ci_failed: error
+      rust:
+        flags: [rust]
+        target: 85%
+        threshold: 0%
+        if_not_found: failure
     patch:
       default:
-        target: 80%
+        target: 90%
         if_not_found: failure
-        if_ci_failed: error
-  ignore:
-    - "native/**"
-    - "example/**"
-    - "test/**"
-    - "**/*.g.dart"
-    - "**/*.freezed.dart"
+
+flags:
+  dart:
+    paths:
+      - lib/
+  rust:
+    paths:
+      - native/odbc_engine/src/
 
 comment:
   layout: "reach,diff,flags,tree"

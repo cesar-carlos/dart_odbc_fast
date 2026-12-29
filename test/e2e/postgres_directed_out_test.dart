@@ -45,14 +45,16 @@ const _kSkipEnv =
     'Set E2E_PG_DIRECTED_OUT=1 and ODBC_TEST_DSN, then run on a host '
     'with PostgreSQL 11+ and the PG ODBC driver';
 
+// DRT1 selects the OUT buffer from the serialized value. A null value
+// selects the legacy integer buffer even when the SQL type is VARCHAR.
 final _directedOut = <DirectedParam>[
   const DirectedParam(
-    value: null,
+    value: 0,
     type: SqlDataType.int32,
     direction: ParamDirection.output,
   ),
   DirectedParam(
-    value: null,
+    value: '',
     type: SqlDataType.varChar(),
     direction: ParamDirection.output,
   ),

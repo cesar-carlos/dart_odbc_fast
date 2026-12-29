@@ -19,8 +19,6 @@ import '../../helpers/mock_odbc_repository.dart';
 
 void main() {
   loadTestEnv();
-  final runningOnCi =
-      (Platform.environment['CI'] ?? '').toLowerCase() == 'true';
   group('OdbcService basic operations', () {
     late MockOdbcRepository mockRepo;
     late OdbcService service;
@@ -425,53 +423,34 @@ void main() {
   group(
     'OdbcService E2E',
     () {
-      ServiceLocator? locator;
-      String? dsn;
-      String? skipReason;
+      late ServiceLocator locator;
+      late String dsn;
 
       setUpAll(() async {
-        dsn = getTestEnv('ODBC_TEST_DSN');
-        if (dsn == null || dsn!.isEmpty) {
-          skipReason = 'ODBC_TEST_DSN not configured';
-          return;
-        }
-        try {
-          final sl = ServiceLocator()..initialize(useAsync: true);
-          await sl.syncService.initialize();
-          await sl.asyncService.initialize();
-          locator = sl;
-        } on Object catch (e) {
-          skipReason = 'Native environment unavailable: $e';
-        }
-      });
-
-      tearDownAll(() {
-        locator?.shutdown();
+        dsn = getTestEnv('ODBC_TEST_DSN') ?? '';
+        expect(dsn, isNotEmpty, reason: 'An explicit test DSN is required');
+        locator = ServiceLocator()..initialize(useAsync: true);
+        addTearDown(locator.shutdown);
+        (await locator.syncService.initialize()).getOrThrow();
+        (await locator.asyncService.initialize()).getOrThrow();
       });
 
       test(
         'should connect and execute query with real ODBC',
         () async {
-          if (skipReason != null ||
-              dsn == null ||
-              dsn!.isEmpty ||
-              locator == null) {
-            return;
-          }
-
-          final connResult = await locator!.syncService.connect(dsn!);
+          final connResult = await locator.syncService.connect(dsn);
           final connection =
               connResult.getOrElse((_) => throw Exception('Failed to connect'));
 
           final queryResult =
-              await locator!.syncService.executeQueryParamValuesFromObjects(
+              await locator.syncService.executeQueryParamValuesFromObjects(
             connection.id,
             'SELECT 1',
             [],
           );
 
           expect(queryResult.isSuccess(), isTrue);
-          await locator!.syncService.disconnect(connection.id);
+          await locator.syncService.disconnect(connection.id);
         },
       );
 
@@ -479,18 +458,11 @@ void main() {
         'should return unsupported when cancelling prepared statement '
         '(Option B)',
         () async {
-          if (skipReason != null ||
-              dsn == null ||
-              dsn!.isEmpty ||
-              locator == null) {
-            return;
-          }
-
-          final connResult = await locator!.syncService.connect(dsn!);
+          final connResult = await locator.syncService.connect(dsn);
           final connection =
               connResult.getOrElse((_) => throw Exception('Failed to connect'));
 
-          final prepared = await locator!.syncService.prepare(
+          final prepared = await locator.syncService.prepare(
             connection.id,
             'SELECT 1',
           );
@@ -498,7 +470,7 @@ void main() {
               prepared.getOrElse((_) => throw Exception('Failed to prepare'));
 
           final cancelResult =
-              await locator!.syncService.cancelStatement(connection.id, stmtId);
+              await locator.syncService.cancelStatement(connection.id, stmtId);
 
           expect(cancelResult.isSuccess(), isFalse);
           cancelResult.fold(
@@ -518,8 +490,8 @@ void main() {
             },
           );
 
-          await locator!.syncService.closeStatement(connection.id, stmtId);
-          await locator!.syncService.disconnect(connection.id);
+          await locator.syncService.closeStatement(connection.id, stmtId);
+          await locator.syncService.disconnect(connection.id);
         },
       );
 
@@ -527,23 +499,16 @@ void main() {
         'should reject cancelStatement when statement belongs '
         'to other connection',
         () async {
-          if (skipReason != null ||
-              dsn == null ||
-              dsn!.isEmpty ||
-              locator == null) {
-            return;
-          }
-
-          final connResultA = await locator!.syncService.connect(dsn!);
+          final connResultA = await locator.syncService.connect(dsn);
           final connA = connResultA.getOrElse(
             (_) => throw Exception('Failed to connect A'),
           );
-          final connResultB = await locator!.syncService.connect(dsn!);
+          final connResultB = await locator.syncService.connect(dsn);
           final connB = connResultB.getOrElse(
             (_) => throw Exception('Failed to connect B'),
           );
 
-          final prepared = await locator!.syncService.prepare(
+          final prepared = await locator.syncService.prepare(
             connA.id,
             'SELECT 1',
           );
@@ -551,7 +516,7 @@ void main() {
               prepared.getOrElse((_) => throw Exception('Failed to prepare'));
 
           final cancelResult =
-              await locator!.syncService.cancelStatement(connB.id, stmtId);
+              await locator.syncService.cancelStatement(connB.id, stmtId);
           expect(cancelResult.isSuccess(), isFalse);
           cancelResult.fold(
             (_) => fail('Expected validation failure'),
@@ -564,12 +529,12 @@ void main() {
             },
           );
 
-          await locator!.syncService.closeStatement(connA.id, stmtId);
-          await locator!.syncService.disconnect(connA.id);
-          await locator!.syncService.disconnect(connB.id);
+          await locator.syncService.closeStatement(connA.id, stmtId);
+          await locator.syncService.disconnect(connA.id);
+          await locator.syncService.disconnect(connB.id);
         },
       );
     },
-    skip: runningOnCi ? 'Disabled in CI workflow (integration/e2e)' : null,
+    skip: skipUnlessE2eTest(),
   );
 }

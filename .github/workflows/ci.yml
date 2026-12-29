@@ -290,107 +290,81 @@ jobs:
           cargo test -p loom_models --release -- --test-threads=1
 
   coverage:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
-      CI: "true"
-      ENABLE_E2E_TESTS: "0"
-      RUN_SKIPPED_TESTS: "0"
-      RUN_LIVE_TESTS: "0"
-      RUN_STRESS_TESTS: "0"
-      RUN_PERF_TESTS: "0"
-      ODBC_TEST_DSN: ""
-      ODBC_DSN: ""
-      ODBC_EXAMPLE_DISABLE_DSN: "1"
+      COVERAGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v5
-
-      - name: Setup Dart
-        uses: dart-lang/setup-dart@v1
         with:
-          sdk: stable
-
-      - name: Setup Rust (pinned toolchain)
-        uses: dtolnay/rust-toolchain@stable
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@v1
+      - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.93.0
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            native -> target
-
-      - name: Install ODBC (Linux)
+          components: llvm-tools-preview
+      - name: Validate coverage checks
+        run: python3 scripts/test_coverage_gate.py
+      - name: Install drivers and Tarpaulin
         run: |
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb -o "$RUNNER_TEMP/ms.deb"
+          sudo dpkg --force-confnew -i "$RUNNER_TEMP/ms.deb"
           sudo apt-get update
-          sudo apt-get install -y unixodbc unixodbc-dev libclang-dev llvm
-
-      - name: Build Rust library (required for Dart FFI)
+          sudo ACCEPT_EULA=Y apt-get install -y unixodbc unixodbc-dev odbc-postgresql libsqliteodbc libclang-dev msodbcsql18
+          curl -fLsS --retry 3 https://github.com/xd009642/tarpaulin/releases/download/0.39.0/cargo-tarpaulin-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/tarpaulin.tgz"
+          echo "f3e128559dc3895d963458582dd28869e951e87f60611daa1fa00d427768ba9f  $RUNNER_TEMP/tarpaulin.tgz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/tarpaulin.tgz" -C "$HOME/.cargo/bin" cargo-tarpaulin
+      - name: Require separate Rust and Dart coverage
+        shell: bash
         run: |
-          cd native
-          cargo build --release
-
-      - name: Install Dart dependencies
-        run: dart pub get
-
-      - name: Activate coverage tool
-        run: dart pub global activate coverage
-
-      - name: Run Dart tests with coverage
-        run: >
-          dart test --coverage=coverage
-          test/application
-          test/domain
-          test/infrastructure
-          test/core
-          test/helpers/database_detection_test.dart
-
-      - name: Format Dart coverage as LCOV
-        run: >
-          dart pub global run coverage:format_coverage
-          --lcov
-          --in=coverage
-          --out=coverage/lcov.info
-          --packages=.dart_tool/package_config.json
-          --report-on=lib
-
-      - name: Upload Dart coverage to Codecov
+          set -euo pipefail
+          POSTGRES_PASSWORD="Pg!$(openssl rand -hex 18)8"
+          MSSQL_SA_PASSWORD="Sql!$(openssl rand -hex 18)9"
+          export POSTGRES_PASSWORD MSSQL_SA_PASSWORD
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          echo "::add-mask::$MSSQL_SA_PASSWORD"
+          pg=$(docker run -d --rm -e POSTGRES_PASSWORD -e POSTGRES_DB=odbc_test \
+            -p 127.0.0.1:5432:5432 postgres:17-alpine -c max_prepared_transactions=50)
+          trap 'docker stop "$pg" ${ms:+"$ms"}' EXIT
+          ms=$(docker run -d --rm -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e MSSQL_PID=Developer \
+            -p 127.0.0.1:1433:1433 mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04)
+          sqlcmd() {
+            docker exec -e SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" "$ms" \
+              /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -l 3 -Q "$1"
+          }
+          for _ in {1..45}; do
+            if docker exec "$pg" pg_isready -U postgres && sqlcmd 'SELECT 1' 2>/dev/null; then break; fi
+            sleep 2
+          done
+          sqlcmd 'CREATE DATABASE OdbcCoverage'
+          export ODBC_COVERAGE_POSTGRES="Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=odbc_test;Uid=postgres;Pwd=$POSTGRES_PASSWORD;"
+          export ODBC_COVERAGE_MSSQL="Driver={ODBC Driver 18 for SQL Server};Server=127.0.0.1,1433;Database=OdbcCoverage;UID=sa;PWD=$MSSQL_SA_PASSWORD;TrustServerCertificate=yes;Encrypt=no;"
+          bash scripts/collect_coverage.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-reports
+          path: |
+            coverage/lcov.info
+            native/coverage/lcov.info
+          if-no-files-found: error
+      - name: Upload Dart report
+        if: github.event_name == 'push'
         uses: codecov/codecov-action@v4
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage/lcov.info
           flags: dart
-          name: dart-coverage
           disable_search: true
           fail_ci_if_error: true
-
-      - name: Upload Dart coverage report
-        uses: actions/upload-artifact@v7
-        with:
-          name: dart-coverage-report
-          path: coverage/
-
-      - name: Rust coverage (lib + tests)
-        run: |
-          cd native
-          cargo install --locked cargo-tarpaulin
-          cargo tarpaulin -p odbc_engine --lib --tests --timeout 600 --out Html --out Lcov --output-dir coverage -- --test-threads=1
-
-      - name: Upload Rust coverage to Codecov
+      - name: Upload Rust report
+        if: github.event_name == 'push'
         uses: codecov/codecov-action@v4
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: native/coverage/lcov.info
           flags: rust
-          name: rust-coverage
           disable_search: true
           fail_ci_if_error: true
-
-      - name: Upload Rust coverage report
-        uses: actions/upload-artifact@v7
-        with:
-          name: rust-coverage-report
-          path: native/coverage/

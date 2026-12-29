@@ -6,61 +6,22 @@ import 'package:odbc_fast/application/telemetry/telemetry_odbc_decorators.dart';
 import 'package:odbc_fast/application/telemetry/telemetry_odbc_service_decorator.dart';
 import 'package:odbc_fast/domain/entities/isolation_level.dart';
 import 'package:odbc_fast/domain/entities/transaction_access_mode.dart';
-import 'package:odbc_fast/domain/repositories/itelemetry_repository.dart';
 import 'package:odbc_fast/domain/services/simple_telemetry_service.dart';
-import 'package:odbc_fast/domain/telemetry/entities.dart';
 import 'package:test/test.dart';
 
 import '../../helpers/mock_odbc_repository.dart';
-
-class _FakeTelemetryRepository implements ITelemetryRepository {
-  final List<Trace> traces = [];
-  final List<Metric> metrics = [];
-  final List<TelemetryEvent> events = [];
-
-  @override
-  Future<void> exportTrace(Trace trace) async => traces.add(trace);
-
-  @override
-  Future<void> exportSpan(Span span) async {}
-
-  @override
-  Future<void> exportMetric(Metric metric) async => metrics.add(metric);
-
-  @override
-  Future<void> exportEvent(TelemetryEvent event) async => events.add(event);
-
-  @override
-  Future<void> updateTrace({
-    required String traceId,
-    required DateTime endTime,
-    Map<String, String> attributes = const {},
-  }) async {}
-
-  @override
-  Future<void> updateSpan({
-    required String spanId,
-    required DateTime endTime,
-    Map<String, String> attributes = const {},
-  }) async {}
-
-  @override
-  Future<void> flush() async {}
-
-  @override
-  Future<void> shutdown() async {}
-}
+import '../../helpers/recording_telemetry_repository.dart';
 
 void main() {
   group('TelemetryOdbcServiceDecorator', () {
     late MockOdbcRepository mockRepo;
-    late _FakeTelemetryRepository telemetryRepo;
+    late RecordingTelemetryRepository telemetryRepo;
     late SimpleTelemetryService telemetry;
     late TelemetryOdbcServiceDecorator decorated;
 
     setUp(() {
       mockRepo = MockOdbcRepository();
-      telemetryRepo = _FakeTelemetryRepository();
+      telemetryRepo = RecordingTelemetryRepository();
       telemetry = SimpleTelemetryService(telemetryRepo);
       decorated = TelemetryOdbcServiceDecorator(
         OdbcService(mockRepo),
@@ -162,13 +123,13 @@ void main() {
 
   group('TelemetryOdbcDecorators narrow factories', () {
     late MockOdbcRepository mockRepo;
-    late _FakeTelemetryRepository telemetryRepo;
+    late RecordingTelemetryRepository telemetryRepo;
     late SimpleTelemetryService telemetry;
     late OdbcService service;
 
     setUp(() {
       mockRepo = MockOdbcRepository();
-      telemetryRepo = _FakeTelemetryRepository();
+      telemetryRepo = RecordingTelemetryRepository();
       telemetry = SimpleTelemetryService(telemetryRepo);
       service = OdbcService(mockRepo);
     });

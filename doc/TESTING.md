@@ -146,22 +146,20 @@ CLI regressions without a DSN. The `sql-server-inputs` jobs provision a
 disposable SQL Server and a SQLite control. The `windows-native` job
 verifies the Windows build and consumer tests. Loom models run separately.
 
-The `coverage` job runs on push to `main` only (after the `test` job,
-~20 minutes into the full CI run). It uploads Dart (`lib/`) and Rust
-(`native/`, flag-only) LCOV reports to Codecov. GitHub Actions must
-define a repository secret `CODECOV_TOKEN` (from
-[app.codecov.io](https://app.codecov.io) after installing the Codecov
-GitHub App). Without the token, uploads to protected branches are
-rejected and the badge stays at 0%.
+The `coverage` job runs on pull requests and pushes to the tracked branches.
+Each surface must cover **more than 85%** of executable lines and at least
+**90%** of changed executable lines. The local check compares unrounded
+counts. The `coverage-reports` artifact contains both LCOV files. Pushes
+also upload the `dart` and `rust` flags to Codecov using `CODECOV_TOKEN`.
 
-**Known gap — Codecov ignores `native/**`:** `.codecov.yml` sets
-`coverage.ignore` to `native/**` (along with `example/**` and `test/**`),
-so the Codecov project/patch gates apply to the Dart package surface
-(`lib/`) only. Rust coverage is measured locally with `cargo tarpaulin`
-(see [Reproducing coverage locally](#reproducing-coverage-locally)); it
-is not folded into the Codecov badge or the 80% gate. The combined
-badge therefore understates native engine coverage — treat it as a
-Dart-layer regression guard, not whole-repo coverage.
+The [collector](../scripts/collect_coverage.sh) runs offline suites and
+isolated PostgreSQL, SQL Server and SQLite scenarios. The
+[gate](../scripts/coverage_gate.py) checks execution evidence before merging
+hits by file and line. Dart measures `lib/` except generated bindings. Rust
+uses Tarpaulin's LLVM executable lines under `native/odbc_engine/src/` and
+adds hits from the instrumented shared library loaded by Dart. A line
+exercised by multiple tests counts once. These results describe the Linux
+build and selected features. Platform-specific drivers need separate checks.
 
 Additional workflows:
 
@@ -175,6 +173,18 @@ Additional workflows:
   compile and test check without a live MSDTC coordinator.
 
 ## Reproducing coverage locally
+
+For the CI measurement use a clean Linux checkout without a local `.env`.
+Use the pinned Rust toolchain with `llvm-tools-preview`, Tarpaulin 0.39.0,
+the stable Dart SDK and the ODBC drivers in [CI](../.github/workflows/ci.yml).
+Set `ODBC_COVERAGE_POSTGRES` and `ODBC_COVERAGE_MSSQL` to **disposable**
+PostgreSQL Unicode and Microsoft SQL Server connection strings. The tests
+create and drop objects. PostgreSQL needs prepared transactions enabled.
+Run `bash scripts/collect_coverage.sh`. Set `COVERAGE_BASE` to the full
+comparison commit SHA to check a patch. Reports are written to
+`coverage/lcov.info` and `native/coverage/lcov.info`.
+
+For a Rust-only diagnostic report with a different scope:
 
 ```powershell
 # from repo root
