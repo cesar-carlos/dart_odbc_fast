@@ -5,7 +5,7 @@ Versions: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
-## [5.3.2] - Unreleased
+## [5.3.2] - 2026-12-29
 
 ### Performance
 
