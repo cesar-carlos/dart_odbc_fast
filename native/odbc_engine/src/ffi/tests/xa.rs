@@ -56,3 +56,57 @@ fn should_copy_xa_buffer_bytes_when_pointer_valid() {
         Some(vec![1, 2, 3])
     );
 }
+
+#[test]
+#[serial(ffi_pool_txn)]
+fn should_keep_xa_phase_handles_when_the_postgres_connection_is_lost() {
+    if ffi_test_dsn().is_none() {
+        eprintln!("Skipping: live tests disabled");
+        return;
+    }
+    let Ok(dsn) = std::env::var("ODBC_TEST_PG_DSN") else {
+        eprintln!("Skipping: ODBC_TEST_PG_DSN not set");
+        return;
+    };
+    assert!(dsn.to_ascii_lowercase().contains("postgresql"));
+    assert_eq!(odbc_init(), 0);
+    let dsn = CString::new(dsn).expect("postgres dsn");
+    for (phase, finish) in [
+        ("active", odbc_xa_end as extern "C" fn(u32) -> i32),
+        ("active", odbc_xa_rollback_active),
+        ("active", odbc_xa_commit_one_phase),
+        ("idle", odbc_xa_prepare),
+        ("prepared", odbc_xa_commit_prepared),
+        ("prepared", odbc_xa_rollback_prepared),
+    ] {
+        let conn = odbc_connect(dsn.as_ptr());
+        assert_ne!(conn, 0);
+        // A prepared branch may be adopted without submitting another PREPARE.
+        // Use a unique absent XID so no durable transaction can be stranded.
+        let xid = format!("lost-{conn}-{}", std::process::id());
+        let start = if phase == "prepared" {
+            odbc_xa_resume_prepared
+        } else {
+            odbc_xa_start
+        };
+        let id = start(
+            conn,
+            42,
+            xid.as_ptr(),
+            xid.len() as u32,
+            std::ptr::null(),
+            0,
+        );
+        assert_ne!(id, 0);
+        if phase == "idle" {
+            assert_eq!(odbc_xa_end(id), 0);
+        }
+        assert_eq!(odbc_disconnect(conn), 0);
+        assert_eq!(finish(id), 1);
+        match phase {
+            "prepared" => assert!(state::remove_prepared(id).is_some()),
+            "idle" => assert!(state::remove_preparing(id).is_some()),
+            _ => assert!(state::remove_active(id).is_some()),
+        }
+    }
+}

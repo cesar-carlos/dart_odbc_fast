@@ -396,7 +396,245 @@ class _FakePoolBeginTransactionSucceeds extends _FakeAsyncNativeForGapErrors {
   }
 }
 
+class _FailingWorker extends _FakeAsyncNativeForGapErrors {
+  final fault = Exception('worker unavailable');
+  bool unavailable = true;
+  String? payload;
+
+  T _response<T>(T value) {
+    if (unavailable) throw fault;
+    return value;
+  }
+
+  @override
+  Future<OdbcMetrics?> getMetrics() async => throw fault;
+
+  @override
+  Future<Map<String, String>?> getVersion() async => throw fault;
+
+  @override
+  Future<String?> validateConnectionString(String connectionString) async =>
+      throw fault;
+
+  @override
+  Future<String?> getDriverCapabilitiesJson(String connectionString) async =>
+      throw fault;
+
+  @override
+  Future<String?> getConnectionDbmsInfoJson(int connectionId) async =>
+      throw fault;
+
+  @override
+  Future<void> setLogLevel(int level) async => throw fault;
+
+  @override
+  Future<bool> setAuditEnabled({required bool enabled}) async => throw fault;
+
+  @override
+  Future<bool> clearAuditEvents() async => throw fault;
+
+  @override
+  Future<bool> metadataCacheEnable({
+    required int maxEntries,
+    required int ttlSeconds,
+  }) async =>
+      throw fault;
+
+  @override
+  Future<bool> clearMetadataCache() async => throw fault;
+
+  @override
+  Future<int> xaStart(int connectionId, Xid xid) async => throw fault;
+
+  @override
+  Future<String?> getAuditStatusJson() async => _response(payload);
+  @override
+  Future<String?> getAuditEventsJson({int limit = 0}) async =>
+      _response(payload);
+  @override
+  Future<String?> getMetadataCacheStatsJson() async => _response(payload);
+  @override
+  Future<List<Xid>?> xaRecover(int connectionId) async => _response(null);
+  @override
+  Future<int> xaResumePrepared(int connectionId, Xid xid) async => _response(0);
+  @override
+  Future<int> executeAsyncStart(int connectionId, String sql) async =>
+      throw fault;
+  @override
+  Future<int> streamStartAsync(
+    int connectionId,
+    String sql, {
+    int fetchSize = 1000,
+    int chunkSize = 64 * 1024,
+    int resultEncodingWire = 0,
+  }) async =>
+      throw fault;
+  @override
+  Future<bool> streamCancel(int streamId) async => throw fault;
+  @override
+  Future<bool> asyncCancel(int asyncRequestId) async => throw fault;
+  @override
+  Future<bool> asyncFree(int asyncRequestId) async => throw fault;
+  @override
+  Future<Uint8List?> asyncGetResult(
+    int asyncRequestId, {
+    int? maxBufferBytes,
+    int? initialBufferBytes,
+  }) async =>
+      throw fault;
+  int status = -2;
+  @override
+  Future<int> streamPollAsync(int streamId) async => _response(status);
+  @override
+  Future<int> asyncPoll(int asyncRequestId) async => _response(status);
+  @override
+  Future<Uint8List?> executeQueryMulti(
+    int connectionId,
+    String sql, {
+    int? initialBufferBytes,
+    int? maxBufferBytes,
+    int fetchSize = 0,
+  }) async =>
+      throw const QueryError(message: 'multi failed');
+  @override
+  Future<Uint8List?> executeQueryMultiParams(
+    int connectionId,
+    String sql,
+    Uint8List? paramsBuffer, {
+    int? initialBufferBytes,
+    int? maxBufferBytes,
+    int fetchSize = 0,
+  }) async =>
+      throw const QueryError(message: 'multi failed');
+}
+
 void main() {
+  group('repository worker failures', () {
+    late _FailingWorker worker;
+    late OdbcRepositoryImpl repo;
+    late String id;
+    final xid = Xid.fromStrings(gtrid: 'recovery');
+    setUp(() async {
+      worker = _FailingWorker();
+      repo = OdbcRepositoryImpl(worker);
+      (await repo.initialize()).getOrThrow();
+      id = (await repo.connect('DSN=Fake')).getOrThrow().id;
+    });
+    test('should_keep_the_worker_cause_when_calling_admin_and_xa_operations',
+        () async {
+      for (final result in [
+        await repo.getMetrics(),
+        await repo.getVersion(),
+        await repo.getDriverCapabilities('DSN=Fake'),
+        await repo.getConnectionDbmsInfo(id),
+        await repo.setLogLevel(2),
+        await repo.getAuditStatus(),
+        await repo.getAuditEvents(),
+        await repo.metadataCacheStats(),
+        await repo.xaStart(id, xid),
+        await repo.xaRecover(id),
+        await repo.xaResumePrepared(id, xid),
+      ]) {
+        final error = result.exceptionOrNull();
+        expect(error, isA<OdbcError>());
+        final details = (error! as OdbcError).details;
+        expect(details.cause, same(worker.fault));
+        expect(details.stackTrace, isNotNull);
+      }
+    });
+    test('should_distinguish_worker_failure_cancellation_and_poll_errors',
+        () async {
+      for (final result in [
+        await repo.executeAsyncStart(id, 'SELECT 1'),
+        await repo.streamStartAsync(id, 'SELECT 1'),
+        await repo.asyncPoll(5),
+        await repo.streamPollAsync(5),
+        await repo.asyncGetResult(5),
+        await repo.asyncCancel(5),
+        await repo.asyncFree(5),
+      ]) {
+        final error = result.exceptionOrNull()! as OdbcError;
+        expect(error.details.cause, same(worker.fault));
+      }
+      expect(
+        (await repo.cancelStream(5)).exceptionOrNull(),
+        isA<UnsupportedFeatureError>(),
+      );
+      worker.unavailable = false;
+      for (final poll in [repo.asyncPoll, repo.streamPollAsync]) {
+        worker.status = -2;
+        expect((await poll(5)).exceptionOrNull(), isA<CancelledError>());
+        worker.status = -1;
+        expect((await poll(5)).exceptionOrNull(), isA<QueryError>());
+      }
+    });
+    test('should_keep_typed_failures_for_multi_result_queries', () async {
+      for (final result in [
+        await repo.executeQueryMultiFull(id, 'SELECT 1'),
+        await repo.executeQueryMultiParamValuesFromObjects(
+          id,
+          'SELECT ?',
+          <dynamic>[1],
+        ),
+      ]) {
+        expect(
+          result.exceptionOrNull(),
+          isA<QueryError>().having((e) => e.message, 'message', 'multi failed'),
+        );
+      }
+    });
+    test('should_preserve_validation_and_unsupported_contracts', () async {
+      expect(
+        (await repo.validateConnectionString('DSN=Fake')).exceptionOrNull(),
+        isA<ValidationError>(),
+      );
+      for (final result in [
+        await repo.setAuditEnabled(enabled: true),
+        await repo.clearAuditEvents(),
+        await repo.metadataCacheEnable(maxEntries: 1, ttlSeconds: 2),
+        await repo.clearMetadataCache(),
+      ]) {
+        expect(
+          result.exceptionOrNull(),
+          isA<UnsupportedFeatureError>().having(
+            (e) => e.message,
+            'message',
+            contains('worker unavailable'),
+          ),
+        );
+      }
+    });
+    test('should_distinguish_unavailable_payloads_from_malformed_metadata',
+        () async {
+      worker.unavailable = false;
+      for (final payload in [null, '{truncated']) {
+        worker.payload = payload;
+        for (final result in [
+          await repo.getAuditStatus(),
+          await repo.getAuditEvents(),
+          await repo.metadataCacheStats(),
+        ]) {
+          expect(
+            result.exceptionOrNull(),
+            payload == null
+                ? isA<UnsupportedFeatureError>()
+                : isA<QueryError>()
+                    .having((e) => e.code, 'code', OdbcErrorCode.protocol),
+          );
+        }
+      }
+      worker.payload = '[]';
+      expect(
+        (await repo.metadataCacheStats()).exceptionOrNull(),
+        isA<QueryError>().having((e) => e.code, 'code', OdbcErrorCode.protocol),
+      );
+      expect((await repo.xaRecover(id)).exceptionOrNull(), isA<QueryError>());
+      expect(
+        (await repo.xaResumePrepared(id, xid)).exceptionOrNull(),
+        isA<QueryError>(),
+      );
+    });
+  });
   group('OdbcRepositoryImpl new endpoint error paths', () {
     late _FakeAsyncNativeForGapErrors asyncNative;
     late OdbcRepositoryImpl repository;

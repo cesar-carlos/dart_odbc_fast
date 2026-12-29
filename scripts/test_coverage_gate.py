@@ -19,8 +19,11 @@ class CoverageTests(unittest.TestCase):
         for skip in ("Skipping: no DSN", "[SKIP] connection"):
             with self.assertRaises(ValueError):
                 gate.check_native("streams", f"{skip}\ntest result: ok. 4 passed; 0 failed;")
-        with self.assertRaises(ValueError):
-            gate.check_native("postgres", "test result: ok. 7 passed; 0 failed;")
+        for name in ("postgres", "mysql", "oracle", "cursor", "mysql_basic",
+                     "pg_basic", "oracle_basic", "sqlite_basic"):
+            with self.subTest(suite=name), self.assertRaises(ValueError):
+                count = gate.MIN_NATIVE[name]
+                gate.check_native(name, f"test result: ok. {count} passed; 0 failed;")
 
     def test_dart_requires_visible_completed_live_tests(self):
         done = json.dumps({"type": "done", "success": True})
@@ -61,13 +64,13 @@ class CoverageTests(unittest.TestCase):
                 gate.merge_native(work)
 
     def test_strict_project_target_and_independent_patch_floor(self):
-        lines = {("lib/a.dart", n): n <= 85 for n in range(1, 101)}
+        lines = {("lib/a.dart", n): n <= 90 for n in range(1, 101)}
         self.assertFalse(gate.meets_target("Dart", lines, set()))
-        lines["lib/a.dart", 86] = True
+        lines["lib/a.dart", 91] = True
         self.assertTrue(gate.meets_target("Dart", lines, set()))
-        patch_lines = set(gate.added_ranges("+++ b/lib/a.dart\n@@ -1 +78,10 @@"))
+        patch_lines = set(gate.added_ranges("+++ b/lib/a.dart\n@@ -1 +73,20 @@"))
         self.assertTrue(gate.meets_target("Dart", lines, patch_lines))
-        patch_lines.update(gate.added_ranges("+++ b/lib/a.dart\n@@ -1,0 +88 @@"))
+        patch_lines.update(gate.added_ranges("+++ b/lib/a.dart\n@@ -1,0 +93 @@"))
         self.assertFalse(gate.meets_target("Dart", lines, patch_lines))
         self.assertFalse(list(gate.added_ranges("+++ b/lib/a.dart\n@@ -1 +8,0 @@")))
 

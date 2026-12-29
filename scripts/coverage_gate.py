@@ -10,8 +10,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 RUST = "native/odbc_engine/src/"
 MIN_NATIVE = {"offline": 1900, "ffi": 14, "sqlserver": 292, "streams": 4,
-              "contracts": 8, "postgres": 7, "pg_basic": 3, "sqlite": 1}
-MIN_DART = {"offline": 1875, "postgres": 35, "sqlserver": 53, "integration": 42,
+              "contracts": 17, "postgres": 7, "pg_basic": 3, "sqlite": 2,
+              "liblive": 179, "wire": 2, "mysql": 3, "oracle": 4, "cursor": 1,
+              "mysql_basic": 3, "oracle_basic": 3, "sqlite_basic": 3}
+MIN_DART = {"offline": 1899, "legacy": 3, "postgres": 41, "sqlserver": 57, "integration": 42,
+            "mysql_smoke": 5, "oracle_smoke": 5, "sqlite_smoke": 5,
             "configured": 41, "sqlite": 1}
 
 
@@ -23,13 +26,20 @@ def check_native(name, text):
         raise ValueError(f"{name}: an integration target ran zero tests")
     if name != "offline" and re.search(r"(?i)\bskipping\b|\[skip\]", text):
         raise ValueError(f"{name}: required live test skipped")
-    engine = {"sqlserver": "SqlServer", "pg_basic": "PostgreSQL"}.get(name)
+    engine = {"sqlserver": "SqlServer", "pg_basic": "PostgreSQL",
+              "mysql_basic": "MySQL", "oracle_basic": "Oracle", "sqlite_basic": "SQLite"}.get(name)
     if engine:
         for case in ("connect_disconnect", "select_one", "create_drop_table"):
             if f"multi_db_{case} passed with {engine}" not in text:
                 raise ValueError(f"{name}: missing evidence for {case}")
-    if name == "postgres" and "OK PostgreSQL full 2PC commit" not in text:
-        raise ValueError("Missing PostgreSQL two-phase commit evidence")
+    evidence = {
+        "postgres": "OK PostgreSQL full 2PC commit",
+        "mysql": "OK MySQL full 2PC commit",
+        "oracle": "OK Oracle full 2PC commit",
+        "cursor": "OK Oracle REF CURSOR pair",
+    }
+    if name in evidence and evidence[name] not in text:
+        raise ValueError(f"{name}: missing {evidence[name]} evidence")
 
 
 def check_dart(name, text):
@@ -138,7 +148,7 @@ def meets_target(name, lines, changed):
     patch_hits = sum(lines[k] for k in patch)
     if patch:
         print(f"{name} patch: {patch_hits}/{len(patch)} ({patch_hits / len(patch):.3%})")
-    return hits * 100 > 85 * total and patch_hits * 100 >= 90 * len(patch)
+    return hits * 100 > 90 * total and patch_hits * 100 >= 95 * len(patch)
 
 
 def report(work):
@@ -153,7 +163,7 @@ def report(work):
     write_lcov(ROOT / "coverage/lcov.info", dart)
     results = [meets_target("Rust", rust, changed), meets_target("Dart", dart, changed)]
     if not all(results):
-        raise SystemExit("Each surface must exceed 85% and cover at least 90% of new lines.")
+        raise SystemExit("Each surface must exceed 90% and cover at least 95% of new lines.")
 
 
 if __name__ == "__main__":

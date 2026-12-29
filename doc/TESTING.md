@@ -147,13 +147,17 @@ disposable SQL Server and a SQLite control. The `windows-native` job
 verifies the Windows build and consumer tests. Loom models run separately.
 
 The `coverage` job runs on pull requests and pushes to the tracked branches.
-Each surface must cover **more than 85%** of executable lines and at least
-**90%** of changed executable lines. The local check compares unrounded
+Each surface must cover **more than 90%** of executable lines and at least
+**95%** of changed executable lines. The local check compares unrounded
 counts. The `coverage-reports` artifact contains both LCOV files. Pushes
 also upload the `dart` and `rust` flags to Codecov using `CODECOV_TOKEN`.
 
 The [collector](../scripts/collect_coverage.sh) runs offline suites and
-isolated PostgreSQL, SQL Server and SQLite scenarios. The
+isolated PostgreSQL, SQL Server, MySQL, Oracle and SQLite scenarios.
+Each driver must pass Rust connection, query and table lifecycle checks
+and Dart checks for sync and async queries, auditing and capabilities.
+The XA suites require actual two-phase commits on PostgreSQL, MySQL and Oracle.
+The Oracle suite also checks both REF CURSOR results in procedure order. The
 [gate](../scripts/coverage_gate.py) checks execution evidence before merging
 hits by file and line. Dart measures `lib/` except generated bindings. Rust
 uses Tarpaulin's LLVM executable lines under `native/odbc_engine/src/` and
@@ -177,9 +181,14 @@ Additional workflows:
 For the CI measurement use a clean Linux checkout without a local `.env`.
 Use the pinned Rust toolchain with `llvm-tools-preview`, Tarpaulin 0.39.0,
 the stable Dart SDK and the ODBC drivers in [CI](../.github/workflows/ci.yml).
-Set `ODBC_COVERAGE_POSTGRES` and `ODBC_COVERAGE_MSSQL` to **disposable**
-PostgreSQL Unicode and Microsoft SQL Server connection strings. The tests
-create and drop objects. PostgreSQL needs prepared transactions enabled.
+Use **disposable** databases. Tests create and drop objects. Configure
+`ODBC_COVERAGE_POSTGRES` (Unicode psqlODBC with prepared transactions enabled),
+`ODBC_COVERAGE_MSSQL` (Microsoft ODBC Driver), `ODBC_COVERAGE_MYSQL` (MySQL
+Connector/ODBC Unicode with XA recovery privileges) and `ODBC_COVERAGE_ORACLE`
+(Instant Client ODBC with DBMS_XA, pending transaction views and package creation).
+Include the driver names shown in CI in the connection strings so the engine
+selects the matching dialect. SQLite uses an in-memory database. A C compiler
+builds the lookup-only legacy library fixture.
 Run `bash scripts/collect_coverage.sh`. Set `COVERAGE_BASE` to the full
 comparison commit SHA to check a patch. Reports are written to
 `coverage/lcov.info` and `native/coverage/lcov.info`.

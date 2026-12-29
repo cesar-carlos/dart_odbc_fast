@@ -10,6 +10,7 @@ import 'package:odbc_fast/domain/errors/odbc_error.dart';
 import 'package:odbc_fast/infrastructure/native/bindings/odbc_bindings.dart'
     show Utf8;
 import 'package:odbc_fast/infrastructure/native/bindings/odbc_native.dart';
+import 'package:odbc_fast/infrastructure/native/errors/structured_error.dart';
 import 'package:odbc_fast/infrastructure/native/isolate/message_protocol.dart';
 import 'package:odbc_fast/infrastructure/native/isolate/worker_isolate.dart';
 import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
@@ -96,8 +97,132 @@ Future<T> _dispatch<T extends WorkerResponse>(
   return (message is WorkerReply ? message.response : message) as T;
 }
 
+class _UnavailableConnection implements NativeOdbcConnection {
+  @override
+  String getError() => 'operation unavailable';
+  @override
+  StructuredError? getStructuredErrorForConnection(int connectionId) =>
+      connectionId == 12
+          ? const StructuredError(
+              sqlState: [52, 50, 83, 48, 50],
+              nativeCode: 208,
+              message: 'unknown table',
+            )
+          : null;
+  @override
+  String? detectDriver(String connectionString) => 'PostgreSQL';
+  @override
+  bool clearStatementCache() => false;
+  @override
+  int connect(String connectionString) {
+    if (connectionString == 'DSN=legacy') {
+      throw const UnsupportedFeatureError(message: 'old driver');
+    }
+    throw Exception('connection lost');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    const missing = {
+      #catalogTables,
+      #catalogColumns,
+      #catalogPrimaryKeys,
+      #catalogForeignKeys,
+      #catalogIndexes,
+      #catalogTypeInfo,
+      #executePreparedRaw,
+      #asyncGetResult,
+      #getConnectionDbmsInfoJson,
+      #getAuditStatusJson,
+      #getAuditEventsJson,
+      #getMetadataCacheStatsJson,
+      #getVersion,
+      #getCacheMetrics,
+      #getStructuredError,
+    };
+    if (missing.contains(invocation.memberName)) return null;
+    return super.noSuchMethod(invocation);
+  }
+}
+
 void main() {
   group('worker dispatch', timeout: const Timeout(Duration(minutes: 2)), () {
+    test('should_route_unavailable_catalog_and_query_payloads_to_the_requester',
+        () async {
+      final conn = _UnavailableConnection();
+      for (final request in [
+        const CatalogTablesRequest(1, 7),
+        const CatalogColumnsRequest(2, 7, 't'),
+        const CatalogPrimaryKeysRequest(3, 7, 't'),
+        const CatalogForeignKeysRequest(4, 7, 't'),
+        const CatalogIndexesRequest(5, 7, 't'),
+        const CatalogTypeInfoRequest(6, 7),
+        ExecutePreparedRequest(7, 9, _emptyParams),
+        const AsyncGetResultRequest(8, 9),
+      ]) {
+        final reply = await _dispatch<QueryResponse>(request, conn);
+        expect(reply.requestId, request.requestId);
+        expect(reply.error, 'operation unavailable');
+      }
+    });
+    test('should_propagate_admin_failures_without_inventing_payloads',
+        () async {
+      final conn = _UnavailableConnection();
+      for (final request in const [
+        GetConnectionDbmsInfoRequest(1, 7),
+        AuditGetStatusRequest(2),
+        AuditGetEventsRequest(3, limit: 2),
+        MetadataCacheStatsRequest(4),
+      ]) {
+        final reply = await _dispatch<AuditPayloadResponse>(request, conn);
+        expect(reply.requestId, request.requestId);
+        expect(reply.payload, isNull);
+        expect(reply.error, 'operation unavailable');
+      }
+      final version =
+          await _dispatch<VersionResponse>(const GetVersionRequest(5), conn);
+      expect([version.api, version.abi], everyElement(isEmpty));
+      final metrics = await _dispatch<CacheMetricsResponse>(
+        const GetCacheMetricsRequest(6),
+        conn,
+      );
+      expect(metrics.error, 'operation unavailable');
+      final clear =
+          await _dispatch<ClearCacheResponse>(const ClearCacheRequest(7), conn);
+      expect(clear.error, 'operation unavailable');
+    });
+    test('should_keep_driver_errors_and_connection_diagnostics_isolated',
+        () async {
+      final conn = _UnavailableConnection();
+      final driver = await _dispatch<DetectDriverResponse>(
+        const DetectDriverRequest(1, 'DSN=test'),
+        conn,
+      );
+      expect(driver.driverName, 'PostgreSQL');
+      final error = await _dispatch<StructuredErrorResponse>(
+        const GetStructuredErrorForConnectionRequest(2, 12),
+        conn,
+      );
+      expect(error.sqlStateString, '42S02');
+      expect(error.nativeCode, 208);
+      expect(error.message, 'unknown table');
+      final other = await _dispatch<StructuredErrorResponse>(
+        const GetStructuredErrorForConnectionRequest(3, 13),
+        conn,
+      );
+      expect(other.message, isEmpty);
+      expect(other.nativeCode, isNull);
+      final unsupported = await _dispatch<ConnectResponse>(
+        const ConnectRequest(4, 'DSN=legacy'),
+        conn,
+      );
+      expect(unsupported.error, 'old driver');
+      final failure = await _dispatch<ConnectResponse>(
+        const ConnectRequest(5, 'DSN=test'),
+        conn,
+      );
+      expect(failure.error, contains('connection lost'));
+    });
     test(
         'diagnostic collection failure remains secondary '
         'to native query failure', () async {

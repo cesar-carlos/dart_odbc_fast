@@ -5,12 +5,72 @@ import 'package:odbc_fast/domain/entities/query_result.dart';
 import 'package:odbc_fast/domain/entities/typed_columnar_result.dart';
 import 'package:odbc_fast/domain/helpers/typed_columnar_converter.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol.dart';
+import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol_columnar.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/lazy_string.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/param_value.dart';
 import 'package:test/test.dart';
 
 void main() {
   group('BinaryProtocolParser', () {
+    test(
+        'should_preserve_empty_binary_null_and_embedded_zeros_in_typed_columns',
+        () {
+      final frame = _createColumnarV2Buffer(
+        columns: const [(name: 'blob', type: 7), (name: 'text', type: 1)],
+        rows: [
+          [
+            [0, 255, 0],
+            utf8.encode('ação'),
+          ],
+          [<int>[], ''],
+          [null, null],
+        ],
+      );
+      final result = parseColumnarV2ToTyped(frame);
+      expect(result.columns.first, isA<TypedColumnObject<Uint8List>>());
+      expect(fromTypedColumnar(result).rows, [
+        [
+          Uint8List.fromList([0, 255, 0]),
+          'ação',
+        ],
+        [Uint8List(0), ''],
+        [null, null],
+      ]);
+    });
+    test('should_reject_truncated_or_trailing_variable_length_cells', () {
+      for (final type in [1, 7]) {
+        final frame = _createColumnarV2Buffer(
+          columns: [(name: 'v', type: type)],
+          rows: const [
+            ['xyz'],
+          ],
+        );
+        // Keep the envelope intact and vary only the byte count of the cell.
+        for (final length in [2, 4]) {
+          ByteData.sublistView(frame)
+              .setUint32(frame.length - 7, length, Endian.little);
+          expect(() => parseColumnarV2ToTyped(frame), throwsFormatException);
+        }
+        final truncated = _createColumnarV2Buffer(
+          columns: [(name: 'v', type: type)],
+          rows: const [
+            [null],
+          ],
+        )..last = 0;
+        expect(() => parseColumnarV2ToTyped(truncated), throwsFormatException);
+      }
+    });
+    test('should_reject_corrupt_headers_before_allocating_columns', () {
+      final empty = _createColumnarV2Buffer(columns: const [], rows: const []);
+      expect(parseColumnarV2ToTyped(empty).rowCount, 0);
+      expect(parseColumnarV2ToRowBuffer(empty).rows, isEmpty);
+      for (final offset in [0, 4, 8, 10, 15]) {
+        final bad = Uint8List.fromList(empty)..[offset] = 255;
+        expect(() => parseColumnarV2ToTyped(bad), throwsFormatException);
+        // The public parser validates the header before the row adapter.
+        expect(() => BinaryProtocolParser.parse(bad), throwsFormatException);
+      }
+    });
     test('should_distinguish_tagged_floats_from_legacy_text', () {
       final values = [
         -0.0,

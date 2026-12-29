@@ -380,6 +380,81 @@ fn copy_wide_text(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "test-helpers")]
+    #[test]
+    #[ignore = "requires disposable SQL Server"]
+    fn sqlserver_wire_preserves_nullable_values_and_rejects_mismatched_bindings() {
+        use crate::engine::{OdbcConnection, OdbcEnvironment};
+        use odbc_api::{
+            buffers::{BufferDesc, ColumnarAnyBuffer},
+            Cursor,
+        };
+        let env = OdbcEnvironment::new();
+        env.init().expect("environment");
+        let conn = OdbcConnection::connect(
+            env.get_handles(),
+            &std::env::var("ODBC_TEST_DSN").expect("DSN"),
+        )
+        .expect("connect");
+        let cached = conn
+            .get_handles()
+            .lock()
+            .expect("handles")
+            .get_connection(conn.get_connection_id())
+            .expect("connection");
+        {
+            let guard = cached.lock().expect("cached connection");
+            let db = guard.connection();
+            let sql="SELECT CAST(5000000000 AS BIGINT) AS n, CAST('01:02:03' AS TIME(0)) AS t UNION ALL SELECT NULL,NULL ORDER BY n DESC";
+            let mut buffer = ColumnarAnyBuffer::try_from_descs(
+                2,
+                [
+                    BufferDesc::I64 { nullable: true },
+                    BufferDesc::Time { nullable: true },
+                ],
+            )
+            .expect("buffers");
+            let types = [OdbcType::BigInt, OdbcType::Time];
+            let mut rows = RowBuffer::new();
+            append_batch_to_row_buffer(&buffer, &types, &mut rows).expect("empty batch");
+            assert!(rows.rows.is_empty());
+            let cursor = db.execute(sql, (), None).expect("query").expect("cursor");
+            let mut bound = cursor.bind_buffer(&mut buffer).expect("bind");
+            let batch = bound.fetch().expect("fetch").expect("batch");
+            append_batch_to_row_buffer(batch, &types, &mut rows).expect("copy");
+            assert_eq!(rows.rows.len(), 2);
+            assert_eq!(
+                rows.rows[0][0].as_deref(),
+                Some(5000000000_i64.to_le_bytes().as_slice())
+            );
+            assert_eq!(rows.rows[0][1].as_deref(), Some(b"01:02:03".as_slice()));
+            assert_eq!(rows.rows[1], [None, None]);
+            for wrong in [
+                OdbcType::Integer,
+                OdbcType::Double,
+                OdbcType::Boolean,
+                OdbcType::Binary,
+                OdbcType::Date,
+                OdbcType::Time,
+                OdbcType::Timestamp,
+                OdbcType::Varchar,
+            ] {
+                let err = append_batch_to_row_buffer(batch, &[wrong], &mut RowBuffer::new())
+                    .expect_err("wrong binding");
+                assert!(
+                    matches!(err,OdbcError::InternalError(ref msg) if msg.contains("column 0"))
+                );
+            }
+            assert!(append_batch_to_row_buffer(
+                batch,
+                &[OdbcType::BigInt; 2],
+                &mut RowBuffer::new()
+            )
+            .is_err());
+        }
+        conn.disconnect().expect("disconnect");
+    }
+
     #[test]
     fn should_preserve_temporal_wire_bytes_when_fields_cross_layout_limits() {
         for year in [i16::MIN, -1, 0, 1, 999, 9999, 10000, i16::MAX] {

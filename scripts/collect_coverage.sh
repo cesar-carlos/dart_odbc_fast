@@ -4,7 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${ODBC_COVERAGE_POSTGRES:?PostgreSQL Unicode DSN required}"
 : "${ODBC_COVERAGE_MSSQL:?SQL Server DSN required}"
-[[ $ODBC_COVERAGE_POSTGRES == *'PostgreSQL Unicode'* && $ODBC_COVERAGE_MSSQL == *'SQL Server'* ]] ||
+: "${ODBC_COVERAGE_MYSQL:?MySQL Unicode DSN required}"
+: "${ODBC_COVERAGE_ORACLE:?Oracle DSN required}"
+[[ $ODBC_COVERAGE_MYSQL == *'MySQL ODBC'* && $ODBC_COVERAGE_ORACLE == *'Oracle Instant Client'* &&
+   $ODBC_COVERAGE_POSTGRES == *'PostgreSQL Unicode'* && $ODBC_COVERAGE_MSSQL == *'SQL Server'* ]] ||
   { echo 'Unexpected coverage drivers' >&2; exit 1; }
 [[ ! -f .env && ! -f native/.env && ! -f native/odbc_engine/.env ]] ||
   { echo 'Use a clean checkout without local .env files' >&2; exit 1; }
@@ -32,6 +35,9 @@ features=(--features "test-helpers,ffi-tests")
 native_report ffi "${features[@]}" --test ffi_compatibility_test -- --test-threads=1
 
 export ENABLE_E2E_TESTS=1 RUN_LIVE_TESTS=1 ODBC_TEST_DSN="$ODBC_COVERAGE_MSSQL"
+export ODBC_TEST_PG_DSN="$ODBC_COVERAGE_POSTGRES"
+native_report liblive "${features[@]}" --lib -- ffi::tests:: --test-threads=1 --nocapture
+native_report wire "${features[@]}" --lib -- sqlserver_wire --ignored --test-threads=1 --nocapture
 native_report sqlserver "${features[@]}" \
   --test e2e_streaming_test --test e2e_pool_test --test e2e_execution_engine_test \
   --test e2e_statement_reuse_test --test e2e_catalog_test --test e2e_savepoint_test \
@@ -49,7 +55,16 @@ export ODBC_TEST_DSN="$ODBC_COVERAGE_POSTGRES"
 native_report postgres "${features[@]}" --test e2e_xa_transaction_test --test live_contract_test -- \
   postgres --include-ignored --test-threads=1 --nocapture
 native_report pg_basic "${features[@]}" --test e2e_multi_db_basic_test -- test_multi_db_ --test-threads=1 --nocapture
+for engine in mysql oracle; do
+  var="ODBC_COVERAGE_${engine^^}"
+  export ODBC_TEST_DSN="${!var}"
+  native_report "$engine" "${features[@]}" --test e2e_xa_transaction_test -- "test_e2e_xa_$engine" --test-threads=1 --nocapture
+  native_report "${engine}_basic" "${features[@]}" --test e2e_multi_db_basic_test -- test_multi_db_ --test-threads=1 --nocapture
+done
+ODBC_TEST_DSN="$ODBC_COVERAGE_ORACLE" E2E_ORACLE_REFCURSOR=1 native_report cursor "${features[@]}" --test e2e_oracle_ref_cursor_test -- --ignored --test-threads=1 --nocapture
+unset ODBC_TEST_PG_DSN
 export ODBC_TEST_DSN='Driver={SQLite3};Database=:memory:;'
+native_report sqlite_basic "${features[@]}" --test e2e_multi_db_basic_test -- test_multi_db_ --test-threads=1 --nocapture
 native_report sqlite "${features[@]}" --test live_contract_test -- sqlite --ignored --test-threads=1 --nocapture
 
 # Collect the engine lines exercised through the shared library by Dart too.
@@ -71,10 +86,15 @@ dart_report() {
   python3 scripts/coverage_gate.py check-dart "$name" "$work/$name.json"
 }
 
+cc -shared -fPIC test/fixtures/core_symbols.c -o "$work/core.so"
+ODBC_CORE_SYMBOL_FIXTURE="$work/core.so" dart_report legacy -j 1 test/integration/legacy_symbols_test.dart
 dart_report offline -j 4 test/application test/domain test/infrastructure test/core test/hook \
   test/helpers/database_detection_test.dart test/public_api_exports_test.dart \
   test/native_assets_test.dart test/contract test/validation
 export ENABLE_E2E_TESTS=1 RUN_LIVE_TESTS=1
+ODBC_TEST_DSN="$ODBC_COVERAGE_MYSQL" dart_report mysql_smoke -j 1 test/e2e/odbc_smoke_test.dart
+ODBC_TEST_DSN="$ODBC_COVERAGE_ORACLE" dart_report oracle_smoke -j 1 test/e2e/odbc_smoke_test.dart
+ODBC_TEST_DSN='Driver={SQLite3};Database=:memory:;' dart_report sqlite_smoke -j 1 test/e2e/odbc_smoke_test.dart
 common=(test/e2e/live_service_contract_test.dart test/e2e/transaction_evidence_test.dart
   test/e2e/odbc_smoke_test.dart test/e2e/stream_query_multi_test.dart)
 export ODBC_TEST_DSN="$ODBC_COVERAGE_POSTGRES" ODBC_E2E_TRANSACTION_EVIDENCE=postgres ODBC_CONTRACT_DB=postgres

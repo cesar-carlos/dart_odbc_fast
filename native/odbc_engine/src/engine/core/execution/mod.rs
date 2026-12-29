@@ -585,7 +585,9 @@ impl ExecutionEngine {
         let filtered = filter_non_ref_cursor_params(bound);
         let mut odbc_params = bound_to_slots_for_driver(&filtered, || Ok(super::ENGINE_ORACLE))?;
 
-        let mut prep = conn.prepare(&stripped).map_err(OdbcError::from)?;
+        // Oracle ODBC binds implicit REF CURSORs when it parses the call.
+        // SQL_RESET_PARAMS after SQLPrepare would discard those bindings.
+        let mut prep = conn.preallocate().map_err(OdbcError::from)?;
         if let Some(s) = timeout_sec {
             prep.set_query_timeout_sec(s).map_err(OdbcError::from)?;
         }
@@ -594,7 +596,9 @@ impl ExecutionEngine {
             // Consume the initial cursor (if any) before any other use of
             // `prep`, because `Option<CursorImpl<StatementRef>>` borrows
             // the underlying statement.
-            let first = prep.execute(&mut odbc_params).map_err(OdbcError::from)?;
+            let first = prep
+                .execute(&stripped, &mut odbc_params)
+                .map_err(OdbcError::from)?;
             if let Some(mut c) = first {
                 ref_blobs.push(self.encode_cursor_v1(&mut c)?);
                 let _ = c.into_stmt();

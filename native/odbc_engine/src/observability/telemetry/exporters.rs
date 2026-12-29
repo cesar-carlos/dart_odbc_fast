@@ -253,6 +253,73 @@ mod tests {
 
     #[test]
     #[cfg(feature = "observability")]
+    fn should_distinguish_invalid_json_collector_failure_and_delivery() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("local OTLP collector");
+        let endpoint = format!(
+            "http://{}/v1/traces",
+            listener.local_addr().expect("address")
+        );
+        let exporter = OtlpExporter::with_timeout(&endpoint, 5);
+        assert_eq!(exporter.export("{"), 1);
+        for (status, expected) in [("503 Unavailable", 2), ("200 OK", 0)] {
+            std::thread::scope(|scope| {
+                let send = scope.spawn(|| exporter.export(r#"{"name":"query"}"#));
+                listener
+                    .set_nonblocking(true)
+                    .expect("nonblocking listener");
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                && std::time::Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(10))
+                        }
+                        Err(e) => panic!("export request: {e}"),
+                    }
+                };
+                socket.set_nonblocking(false).expect("blocking reader");
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .expect("bounded read");
+                let mut reader = BufReader::new(&socket);
+                let mut header = String::new();
+                let mut length = None;
+                loop {
+                    header.clear();
+                    assert_ne!(reader.read_line(&mut header).expect("header"), 0);
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = Some(n.trim().parse::<usize>().expect("content length"));
+                    }
+                }
+                let mut payload = vec![0; length.expect("body length")];
+                reader.read_exact(&mut payload).expect("OTLP payload");
+                let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
+                assert_eq!(
+                    json["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["name"],
+                    "query"
+                );
+                write!(
+                    socket,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .expect("response");
+                assert_eq!(send.join().expect("sender"), expected);
+            });
+        }
+        assert_eq!(exporter.flush(), 0);
+    }
+
+    #[test]
+    #[cfg(feature = "observability")]
     fn test_otlp_exporter_name() {
         let exporter = OtlpExporter::new("http://localhost:4318");
         assert_eq!(exporter.name(), "OtlpExporter");

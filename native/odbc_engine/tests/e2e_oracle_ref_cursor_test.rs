@@ -16,8 +16,6 @@ use odbc_engine::protocol::bound_param::{BoundParam, ParamDirection};
 use odbc_engine::{OdbcConnection, OdbcEnvironment, ParamValue};
 
 const RC1: [u8; 4] = [b'R', b'C', b'1', 0];
-// Same 4 LE bytes as `RowBuffer` / `RowBufferEncoder` (see `protocol/encoder.rs`)
-const V1: u32 = 0x4F44_4243;
 
 fn dsn_looks_oracle(s: &str) -> bool {
     let l = s.to_lowercase();
@@ -41,46 +39,49 @@ fn e2e_oracle_ref_cursor_smoke() {
         return;
     }
     let Some(dsn) = get_oracle_test_dsn() else {
-        eprintln!("⚠️  No Oracle DSN (ODBC_TEST_DSN or ORACLE_TEST_*)");
-        return;
+        panic!("Oracle DSN required");
     };
     if !dsn_looks_oracle(&dsn) {
-        eprintln!("⚠️  DSN does not look like Oracle: {dsn}");
-        return;
+        panic!("Oracle test requires an Oracle DSN");
     }
 
     let env = OdbcEnvironment::new();
     env.init().expect("OdbcEnvironment::init");
     let conn = OdbcConnection::connect(env.get_handles(), &dsn).expect("connect");
     let handles = conn.get_handles();
-    let guard = handles.lock().unwrap();
+    let guard = handles.lock().expect("handles");
     let arc = guard
         .get_connection(conn.get_connection_id())
         .expect("get_connection");
-    let odbc = arc.lock().unwrap();
+    let odbc = arc.lock().expect("connection");
     let engine = ExecutionEngine::new(4);
     engine.set_connection_string(&dsn);
 
-    let spec = "CREATE OR REPLACE PACKAGE ODBC_E2E_RC AS\n\
+    let package = format!("ODBC_E2E_RC_{}", std::process::id());
+    let drop_sql = format!("DROP PACKAGE {package}");
+    let spec = format!(
+        "CREATE PACKAGE {package} AS\n\
 PROCEDURE p(c1 IN OUT SYS_REFCURSOR, c2 IN OUT SYS_REFCURSOR, pjob IN VARCHAR2);\n\
-END;\n";
-    if engine.execute_query(&odbc, spec).is_err() {
-        eprintln!("⚠️  could not create package spec (check privileges)");
-        return;
-    }
-    let body = "CREATE OR REPLACE PACKAGE BODY ODBC_E2E_RC AS\n\
+END;\n"
+    );
+    // Keep PL/SQL statement terminators intact when creating the fixture.
+    odbc.connection()
+        .execute(&spec, (), None)
+        .expect("create package spec");
+    let body = format!(
+        "CREATE PACKAGE BODY {package} AS\n\
 PROCEDURE p(c1 IN OUT SYS_REFCURSOR, c2 IN OUT SYS_REFCURSOR, pjob IN VARCHAR2) AS\n\
 BEGIN\n\
-  OPEN c1 FOR SELECT 1 AS x FROM dual;\n\
-  OPEN c2 FOR SELECT 2 AS y FROM dual;\n\
+  OPEN c1 FOR SELECT pjob AS x FROM dual;\n\
+  OPEN c2 FOR SELECT 'second' AS y FROM dual;\n\
 END p;\n\
-END ODBC_E2E_RC;\n";
-    if engine.execute_query(&odbc, body).is_err() {
-        eprintln!("⚠️  could not create package body");
-        let _ = engine.execute_query(&odbc, "DROP PACKAGE ODBC_E2E_RC");
-        return;
+END {package};\n"
+    );
+    let created = odbc.connection().execute(&body, (), None).map(drop);
+    if let Err(error) = created {
+        let cleanup = odbc.connection().execute(&drop_sql, (), None).map(drop);
+        panic!("create package body: {error}, cleanup: {cleanup:?}");
     }
-
     let bound = [
         BoundParam {
             direction: ParamDirection::InOut,
@@ -95,37 +96,31 @@ END ODBC_E2E_RC;\n";
             value: ParamValue::String("SALES".into()),
         },
     ];
-    let sql = "{ CALL ODBC_E2E_RC.p(?,?,?) }";
-    let buf =
-        match engine.execute_query_with_bound_params_and_timeout(&odbc, sql, &bound, None, None) {
-            Ok(b) => b,
-            Err(e) => {
-                eprintln!("⚠️  execute directed failed: {e}");
-                let _ = engine.execute_query(&odbc, "DROP PACKAGE ODBC_E2E_RC");
-                return;
-            }
-        };
-
-    assert!(
-        buf.windows(4).any(|w| w == RC1),
-        "expected RC1\\0 trailer, len={} prefix={:02x?}",
-        buf.len(),
-        buf.get(..32.min(buf.len()))
-    );
-    // Empty main (v1) + two cursors in RC1 each have the ODDB magic.
-    let mut odbc_v1 = 0usize;
-    for i in 0..buf.len().saturating_sub(3) {
-        if u32::from_le_bytes(buf[i..i + 4].try_into().unwrap()) == V1 {
-            odbc_v1 += 1;
-        }
+    let sql = format!("{{ CALL {package}.p(?,?,?) }}");
+    let result =
+        engine.execute_query_with_bound_params_and_timeout(&odbc, &sql, &bound, Some(10), None);
+    let cleanup = odbc.connection().execute(&drop_sql, (), None).map(drop);
+    let buf = result.unwrap_or_else(|error| panic!("ref cursor: {error}, cleanup: {cleanup:?}"));
+    cleanup.expect("drop package");
+    let offset = buf.windows(4).position(|w| w == RC1).expect("RC1 footer");
+    let mut footer = &buf[offset + 4..];
+    fn read_u32(bytes: &mut &[u8]) -> usize {
+        let (n, rest) = bytes.split_at(4);
+        *bytes = rest;
+        u32::from_le_bytes(n.try_into().expect("footer field")) as usize
     }
-    assert!(
-        odbc_v1 >= 2,
-        "expected v1 message(s) in buffer, got {odbc_v1}"
-    );
-
-    let _ = engine.execute_query(&odbc, "DROP PACKAGE ODBC_E2E_RC");
+    assert_eq!(read_u32(&mut footer), 2);
+    for expected in ["SALES", "second"] {
+        let size = read_u32(&mut footer);
+        let (blob, rest) = footer.split_at(size);
+        let row = odbc_engine::BinaryProtocolDecoder::parse(blob).expect("v1 cursor");
+        assert_eq!((row.row_count, row.column_count), (1, 1));
+        assert_eq!(row.rows[0][0].as_deref(), Some(expected.as_bytes()));
+        footer = rest;
+    }
+    assert!(footer.is_empty());
     drop(odbc);
     drop(guard);
-    conn.disconnect().ok();
+    conn.disconnect().expect("disconnect");
+    println!("OK Oracle REF CURSOR pair");
 }

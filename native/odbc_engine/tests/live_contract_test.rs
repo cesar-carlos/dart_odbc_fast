@@ -649,3 +649,592 @@ fn should_release_active_transaction_and_reject_stale_pool_handles() {
     assert_ne!(odbc_pool_release_connection(new_conn), 0);
     assert_eq!(odbc_pool_get_connection(pool), 0);
 }
+
+fn live_pool() -> std::sync::Arc<odbc_engine::pool::ConnectionPool> {
+    assert_eq!(std::env::var("ENABLE_E2E_TESTS").as_deref(), Ok("1"));
+    let dsn = std::env::var("ODBC_TEST_DSN").expect("disposable SQL Server");
+    std::sync::Arc::new(odbc_engine::pool::ConnectionPool::new(&dsn, 4).expect("pool"))
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_preserve_rows_and_nulls_across_memory_and_disk_streams() {
+    use odbc_engine::engine::{StreamState, StreamingExecutor};
+    let pool = live_pool();
+    let lease = pool.get().expect("checkout");
+    let conn = lease.get_connection();
+    let executor = StreamingExecutor::new(16381);
+    for (sql, large) in [
+        ("SELECT CAST(NULL AS int) AS n UNION ALL SELECT 17", false),
+        (
+            "SELECT TOP 1400 REPLICATE('Z',1024) AS payload FROM sys.all_columns",
+            true,
+        ),
+    ] {
+        let mut expected = executor
+            .execute_streaming_with_spill(conn, sql, None)
+            .expect("memory");
+        let mut actual = executor
+            .execute_streaming_with_spill(conn, sql, Some(1))
+            .expect("spill enabled");
+        assert_eq!(matches!(actual, StreamState::FileBacked(_)), large);
+        let mut bytes = Vec::new();
+        while let Some(chunk) = actual.fetch_next_chunk().expect("spill read") {
+            assert_eq!(
+                Some(&chunk),
+                expected.fetch_next_chunk().expect("memory read").as_ref()
+            );
+            bytes.extend(chunk);
+        }
+        assert!(!actual.has_more());
+        assert!(expected.fetch_next_chunk().expect("end").is_none());
+        let decoded = odbc_engine::BinaryProtocolDecoder::parse(&bytes).expect("row protocol");
+        assert_eq!(decoded.row_count, if large { 1400 } else { 2 });
+        if !large {
+            assert!(decoded.rows[0][0].is_none());
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_propagate_worker_errors_and_allow_reuse_after_cancel() {
+    use odbc_engine::engine::{OdbcConnection, OdbcEnvironment, ResultEncoding, StreamingExecutor};
+    assert_eq!(std::env::var("ENABLE_E2E_TESTS").as_deref(), Ok("1"));
+    let env = OdbcEnvironment::new();
+    env.init().expect("init");
+    let handles = env.get_handles();
+    let conn = OdbcConnection::connect(
+        handles.clone(),
+        &std::env::var("ODBC_TEST_DSN").expect("dsn"),
+    )
+    .expect("connect");
+    let id = conn.get_connection_id();
+    let e = StreamingExecutor::new(11);
+    let encoding = ResultEncoding::RowMajor;
+    {
+        let mut worker = e
+            .start_async_stream(
+                handles.clone(),
+                id,
+                "SELECT object_id FROM sys.all_columns".into(),
+                1,
+                11,
+                encoding,
+            )
+            .expect("worker");
+        assert!(worker.fetch_next_chunk().expect("first chunk").is_some());
+        worker.request_cancel();
+        while worker.fetch_next_chunk().expect("cancel").is_some() {}
+        assert!(!worker.has_more());
+    }
+    let mut failed = e
+        .start_batched_stream(
+            handles.clone(),
+            id,
+            "SELECT * FROM #missing_stream_contract".into(),
+            2,
+            64,
+            encoding,
+        )
+        .expect("start");
+    let first = failed.fetch_next_chunk().expect_err("missing table");
+    assert_eq!(
+        failed
+            .fetch_next_chunk()
+            .expect_err("sticky failure")
+            .to_string(),
+        first.to_string()
+    );
+    let mut valid = e
+        .start_async_stream_with_params(
+            handles,
+            id,
+            "SELECT CAST(? AS int) AS n".into(),
+            vec![ParamValue::Integer(42)],
+            1,
+            4096,
+            encoding,
+        )
+        .expect("restart");
+    assert!(valid
+        .fetch_next_chunk()
+        .expect("read restarted stream")
+        .is_some());
+    assert!(valid.fetch_next_chunk().expect("end").is_none());
+    conn.disconnect().expect("disconnect");
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_insert_text_and_transactional_chunks_and_rollback_failed_chunk() {
+    use odbc_engine::engine::{
+        core::parallel_insert::ParallelMode, ArrayBinding, ParallelBulkInsert,
+    };
+    use odbc_engine::{execute_query_with_connection, BinaryProtocolDecoder};
+    let pool = live_pool();
+    let lease = pool.get().expect("checkout");
+    let conn = lease.get_connection();
+    let sql = |s: &str| execute_query_with_connection(conn, s).expect("fixture SQL");
+    let table = format!("coverage_batch_{}", std::process::id());
+    sql(&format!(
+        "CREATE TABLE {table} (id INT PRIMARY KEY, label VARCHAR(16) NULL)"
+    ));
+    let binding = ArrayBinding::new(2);
+    let insert = |ids: &[i32], names: &[String]| {
+        binding.bulk_insert_i32_text(conn, &table, &["id", "label"], ids, names, 16)
+    };
+    assert!(insert(&[0], &[]).is_err());
+    assert_eq!(insert(&[], &[]).expect("empty"), 0);
+    assert_eq!(
+        insert(&[1, 2, 3], &["a".into(), "".into(), "three".into()]).expect("partial last batch"),
+        3
+    );
+    let parallel = ParallelBulkInsert::new(pool, 2)
+        .with_batch_size(1)
+        .with_mode(ParallelMode::PerChunkTransactional);
+    assert_eq!(
+        (
+            parallel.parallelism(),
+            parallel.batch_size(),
+            parallel.mode()
+        ),
+        (2, 1, ParallelMode::PerChunkTransactional)
+    );
+    let write = |ids| parallel.insert_i32_parallel(&table, &["id"], vec![ids]);
+    assert_eq!(write(vec![4, 5, 6, 7]).expect("committed"), 4);
+    assert!(write(vec![8, 1, 9, 10]).is_err());
+    let rows = sql(&format!(
+        "SELECT id FROM {table} WHERE (id=1 AND label='a') OR (id=2 AND label='')
+         OR (id=3 AND label='three') OR (id BETWEEN 4 AND 10 AND label IS NULL AND id<>8)"
+    ));
+    let rolled_back = sql(&format!("SELECT id FROM {table} WHERE id=8"));
+    sql(&format!("DROP TABLE {table}"));
+    assert_eq!(
+        BinaryProtocolDecoder::parse(&rows).expect("rows").row_count,
+        9
+    );
+    assert_eq!(
+        BinaryProtocolDecoder::parse(&rolled_back)
+            .expect("rolled back")
+            .row_count,
+        0
+    );
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_release_stream_reservations_and_keep_resize_atomic_on_rejection() {
+    let _session = Session::open();
+    let dsn = CString::new(std::env::var("ODBC_TEST_DSN").expect("dsn")).expect("valid DSN");
+    let pool = odbc_pool_create(dsn.as_ptr(), 1);
+    assert_ne!(pool, 0);
+    assert_ne!(odbc_pool_set_size(pool, 0), 0);
+    let conn = odbc_pool_get_connection(pool);
+    assert_ne!(conn, 0);
+    let stream = odbc_stream_multi_start_batched(
+        conn,
+        c"SELECT object_id FROM sys.all_columns;SELECT 1".as_ptr(),
+        8,
+    );
+    assert_ne!(stream, 0);
+    assert_ne!(odbc_pool_set_size(pool, 3), 0);
+    assert_ne!(odbc_pool_close(pool), 0);
+    assert_ne!(odbc_pool_release_connection(conn), 0);
+    assert_eq!(odbc_stream_cancel(stream), 0);
+    // The worker owns the reservation until it acknowledges cancellation.
+    drain(stream, false);
+    assert_eq!(odbc_pool_release_connection(conn), 0);
+    assert_eq!(odbc_pool_set_size(pool, 2), 0);
+    let first = odbc_pool_get_connection(pool);
+    let second = odbc_pool_get_connection(pool);
+    assert_ne!(first, 0);
+    assert_ne!(second, 0);
+    assert_ne!(first, second);
+    for id in [first, second] {
+        assert_eq!(odbc_pool_release_connection(id), 0);
+    }
+    assert_eq!(odbc_pool_close(pool), 0);
+    assert_ne!(odbc_pool_set_size(pool, 1), 0);
+}
+
+#[test]
+#[ignore = "requires SQLite ODBC"]
+fn should_resolve_sqlite_catalog_relationships_with_and_without_cache() {
+    use odbc_engine::engine::*;
+    use odbc_engine::BinaryProtocolDecoder;
+    let pool = live_pool();
+    let lease = pool.get().expect("sqlite lease");
+    let cached = lease.cached();
+    let c = lease.get_connection();
+    for sql in [
+        "CREATE TABLE parent (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES parent(id))",
+        "CREATE INDEX idx_child ON child(pid)",
+    ] {
+        execute_query_with_connection(c, sql).expect("fixture");
+    }
+    for (direct, via_cache, rows) in [
+        (
+            list_tables(c, None, None),
+            list_tables_cached(cached, None, None),
+            2,
+        ),
+        (
+            list_columns(c, "child"),
+            list_columns_cached(cached, "child"),
+            2,
+        ),
+        (
+            list_primary_keys(c, "child"),
+            list_primary_keys_cached(cached, "child"),
+            1,
+        ),
+        (
+            list_foreign_keys(c, "child"),
+            list_foreign_keys_cached(cached, "child"),
+            1,
+        ),
+        (
+            list_indexes(c, "child"),
+            list_indexes_cached(cached, "child"),
+            1,
+        ),
+    ] {
+        let bytes = direct.expect("direct catalog");
+        assert_eq!(via_cache.expect("cached catalog"), bytes);
+        assert_eq!(
+            BinaryProtocolDecoder::parse(&bytes)
+                .expect("catalog rows")
+                .row_count,
+            rows
+        );
+    }
+}
+
+#[test]
+fn should_resolve_registered_dialects_and_reject_unknown_drivers() {
+    use odbc_engine::{engine::core::*, plugins::PluginRegistry};
+    let registry = PluginRegistry::default();
+    for (engine, name) in [
+        (ENGINE_POSTGRES, "postgres"),
+        (ENGINE_MYSQL, "mysql"),
+        (ENGINE_MARIADB, "mariadb"),
+        (ENGINE_SQLSERVER, "sqlserver"),
+        (ENGINE_ORACLE, "oracle"),
+        (ENGINE_SYBASE_ASE, "sybase"),
+        (ENGINE_SYBASE_ASA, "sybase"),
+        (ENGINE_SQLITE, "sqlite"),
+        (ENGINE_DB2, "db2"),
+        (ENGINE_SNOWFLAKE, "snowflake"),
+    ] {
+        let actual = registry
+            .get_for_engine_id(engine)
+            .expect("registered dialect");
+        assert_eq!(
+            actual.name(),
+            registry.get(name).expect("driver plugin").name()
+        );
+    }
+    assert!(registry.get_for_engine_id(ENGINE_UNKNOWN).is_none());
+    assert!(!registry.is_supported("Driver={missing}"));
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_preserve_nullable_binary_and_timestamp_values_across_batch_offsets() {
+    use odbc_engine::engine::ArrayBinding;
+    use odbc_engine::protocol::{
+        BulkCellBytes, BulkColumnData as Data, BulkColumnSpec, BulkColumnType as Kind,
+        BulkInsertPayload, BulkTimestamp,
+    };
+    use odbc_engine::{execute_query_with_connection, BinaryProtocolDecoder};
+    let pool = live_pool();
+    let lease = pool.get().expect("lease");
+    let c = lease.get_connection();
+    let sql = |s: &str| execute_query_with_connection(c, s).expect("SQL");
+    let table = format!("coverage_types_{}", std::process::id());
+    sql(&format!(
+        "CREATE TABLE {table}(id INT, n BIGINT, b VARBINARY(4), t DATETIME2)"
+    ));
+    let ts = BulkTimestamp {
+        year: 2024,
+        month: 2,
+        day: 29,
+        hour: 13,
+        minute: 14,
+        second: 15,
+        fraction: 0,
+    };
+    let payload = BulkInsertPayload {
+        table: table.clone(),
+        columns: [
+            ("id", Kind::I32),
+            ("n", Kind::I64),
+            ("b", Kind::Binary),
+            ("t", Kind::Timestamp),
+        ]
+        .into_iter()
+        .map(|(name, col_type)| BulkColumnSpec {
+            name: name.into(),
+            col_type,
+            nullable: name != "id",
+            max_len: 4,
+        })
+        .collect(),
+        row_count: 4,
+        column_data: vec![
+            Data::I32 {
+                values: vec![0, 1, 2, 3],
+                null_bitmap: None,
+            },
+            Data::I64 {
+                values: vec![0, 5_000_000_000, 0, -1],
+                null_bitmap: Some(vec![4]),
+            },
+            Data::Binary {
+                rows: vec![vec![], vec![0, 255], vec![1], vec![]]
+                    .into_iter()
+                    .map(BulkCellBytes::from_vec)
+                    .collect(),
+                max_len: 4,
+                null_bitmap: Some(vec![4]),
+            },
+            Data::Timestamp {
+                values: vec![ts; 4],
+                null_bitmap: Some(vec![4]),
+            },
+        ],
+    };
+    let insert =
+        |start, end| ArrayBinding::new(2).bulk_insert_generic_range(c, &payload, start, end);
+    assert!(insert(3, 5).is_err());
+    assert_eq!(insert(2, 2).expect("empty"), 0);
+    assert_eq!(insert(1, 4).expect("range"), 3);
+    let rows = sql(&format!(
+        "SELECT id FROM {table} WHERE (id=1 AND n=5000000000 AND b=0x00ff AND YEAR(t)=2024)
+         OR (id=2 AND n IS NULL AND b IS NULL AND t IS NULL)
+         OR (id=3 AND n=-1 AND DATALENGTH(b)=0 AND DAY(t)=29)"
+    ));
+    sql(&format!("DROP TABLE {table}"));
+    assert_eq!(
+        BinaryProtocolDecoder::parse(&rows).expect("rows").row_count,
+        3
+    );
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_release_legacy_pooled_workers_and_preserve_first_batch() {
+    use odbc_engine::engine::{ResultEncoding, StreamingExecutor};
+    use std::sync::{mpsc, Arc, Mutex};
+    let pool = live_pool();
+    let lease = Arc::new(Mutex::new(pool.get().expect("checkout")));
+    let executor = StreamingExecutor::new(16);
+    let sql = "SELECT 1 AS n UNION ALL SELECT 2";
+    let (tx, rx) = mpsc::channel();
+    let complete = || {
+        let tx = tx.clone();
+        Some(Box::new(move || tx.send(()).expect("completion listener")) as Box<dyn FnOnce() + Send>)
+    };
+    let mut batched = executor
+        .start_batched_stream_pooled(
+            lease.clone(),
+            sql.into(),
+            1,
+            16,
+            complete(),
+            ResultEncoding::RowMajor,
+        )
+        .expect("batched");
+    let mut expected = vec![];
+    while let Some(data) = batched.fetch_next_chunk().expect("batch") {
+        expected.extend(data);
+    }
+    assert!(!expected.is_empty());
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("batch released");
+    let mut asynchronous = executor
+        .start_async_stream_pooled(
+            lease,
+            sql.into(),
+            1,
+            16,
+            complete(),
+            ResultEncoding::RowMajor,
+        )
+        .expect("async");
+    let mut actual = vec![];
+    while let Some(data) = asynchronous.fetch_next_chunk().expect("async batch") {
+        actual.extend(data);
+    }
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("async released");
+    assert_eq!(actual, expected);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_reuse_pooled_queries_after_statement_and_execution_errors() {
+    let _session = Session::open();
+    let dsn = CString::new(std::env::var("ODBC_TEST_DSN").expect("dsn")).expect("valid DSN");
+    let pool = odbc_pool_create(dsn.as_ptr(), 1);
+    let conn = odbc_pool_get_connection(pool);
+    assert_ne!(conn, 0);
+    let query = c"SELECT CAST(? AS int) AS n";
+    let params = serialize_params(&[ParamValue::Integer(123)]);
+    let (ptr, len) = (params.as_ptr(), params.len() as u32);
+    let missing = c"SELECT * FROM #missing_coverage";
+    let mut buf = [0; 4096];
+    let mut size = 17;
+    for encoding in 0..=2 {
+        for target in [0, conn] {
+            assert_eq!(
+                odbc_exec_query_params_options(
+                    target,
+                    missing.as_ptr(),
+                    std::ptr::null(),
+                    0,
+                    encoding,
+                    buf.as_mut_ptr(),
+                    4096,
+                    &mut size
+                ),
+                -1
+            );
+            assert_eq!(size, 0);
+        }
+        let bytes = read_resized(|dest, cap, written| {
+            odbc_exec_query_params_options(
+                conn,
+                c"SELECT 123 AS n".as_ptr(),
+                std::ptr::null(),
+                0,
+                encoding,
+                dest,
+                cap,
+                written,
+            )
+        });
+        assert!(!bytes.is_empty());
+    }
+    let result = read_resized(|dest, cap, written| {
+        odbc_exec_query_params(conn, query.as_ptr(), ptr, len, dest, cap, written)
+    });
+    let stmt = odbc_prepare(conn, c"SELECT 123 AS n".as_ptr(), 0);
+    assert_ne!(stmt, 0);
+    assert_eq!(
+        read_resized(|dest, cap, written| odbc_execute(
+            stmt,
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            dest,
+            cap,
+            written
+        )),
+        result
+    );
+    assert_eq!(odbc_close_statement(stmt), 0);
+    let invalid = odbc_prepare(conn, missing.as_ptr(), 0);
+    assert_ne!(invalid, 0);
+    assert_eq!(
+        odbc_execute(
+            invalid,
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            buf.as_mut_ptr(),
+            4096,
+            &mut size
+        ),
+        -1
+    );
+    assert_eq!(size, 0);
+    assert_eq!(odbc_close_statement(invalid), 0);
+    for start in [
+        odbc_stream_start_batched_params,
+        odbc_stream_start_async_params,
+    ] {
+        assert_eq!(start(conn, std::ptr::null(), ptr, len, 1, 64), 0);
+        let stream = start(conn, query.as_ptr(), ptr, len, 1, 64);
+        let data = drain(stream, false);
+        assert!(data.ends_with(&result));
+    }
+    let request = odbc_execute_async_params_options(conn, query.as_ptr(), ptr, len, 0);
+    assert_ne!(request, 0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let mut status = 0;
+        assert_eq!(odbc_async_poll(request, &mut status), 0);
+        if status != 0 {
+            assert_eq!(status, 1);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        odbc_async_get_result(request, buf.as_mut_ptr(), 4096, &mut size),
+        0
+    );
+    assert_eq!(&buf[..size as usize], result);
+    assert_eq!(odbc_async_free(request), 0);
+    assert_eq!(odbc_pool_release_connection(conn), 0);
+    assert_eq!(odbc_pool_close(pool), 0);
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_encode_multi_result_columnar_batches_and_preserve_driver_errors() {
+    use odbc_engine::engine::{ExecutionEngine, ResultEncoding, StreamingExecutor};
+    use odbc_engine::plugins::PluginRegistry;
+    let pool = live_pool();
+    let mut lease = pool.get().expect("lease");
+    let plugins = PluginRegistry::default();
+    let cached = lease.cached_mut();
+    assert_eq!(
+        plugins
+            .get_for_cached_connection(cached)
+            .expect("cached")
+            .name(),
+        plugins
+            .get_for_live_connection(cached.connection())
+            .expect("live")
+            .name()
+    );
+    let engine = ExecutionEngine::with_columnar(4, false);
+    let sql="SELECT CAST(5000000000 AS bigint) AS n, CAST('12:34:56' AS time) AS t UNION ALL SELECT NULL,NULL";
+    let bytes = engine.execute_query_cached(cached, sql).expect("columnar");
+    let batch = engine
+        .execute_multi_result_with_fetch(cached.connection(), &format!("{sql}; {sql}"), Some(1))
+        .expect("multi columnar");
+    assert!(batch.len() > bytes.len());
+    assert!(engine
+        .execute_multi_result(
+            cached.connection(),
+            "SELECT 1; SELECT * FROM #missing_multi"
+        )
+        .is_err());
+    let executor = StreamingExecutor::new(128);
+    let mut batches = Vec::new();
+    executor
+        .execute_streaming_batched_with_cached_params(
+            cached,
+            "SELECT CAST(? AS int) AS n UNION ALL SELECT 2",
+            &[ParamValue::Integer(1)],
+            1,
+            |chunk| {
+                batches.push(chunk.to_vec());
+                Ok(())
+            },
+            None,
+            ResultEncoding::RowMajor,
+        )
+        .expect("cached stream");
+    assert_eq!(batches.len(), 2);
+    assert_ne!(batches[0], batches[1]);
+}

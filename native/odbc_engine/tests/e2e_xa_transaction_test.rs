@@ -274,7 +274,7 @@ fn test_e2e_xa_mysql_full_2pc_commit_path() {
     };
     let conn_id = conn.get_connection_id();
 
-    let xid = unique_xid("mysql-2pc-commit");
+    let xid = unique_xid("my-2pc");
     let xa = XaTransaction::start(handles.clone(), conn_id, xid.clone())
         .expect("xa_start (MySQL: XA START)");
     let preparing = xa.end().expect("xa_end (MySQL: XA END)");
@@ -317,7 +317,7 @@ fn test_e2e_xa_mysql_one_phase_commit_shortcut() {
     };
     let conn_id = conn.get_connection_id();
 
-    let xid = unique_xid("mysql-1rm-commit");
+    let xid = unique_xid("my-1rm");
     let xa = XaTransaction::start(handles.clone(), conn_id, xid.clone()).expect("xa_start");
     xa.commit_one_phase()
         .expect("commit_one_phase (MySQL: XA COMMIT ... ONE PHASE)");
@@ -407,7 +407,7 @@ fn test_e2e_xa_oracle_full_2pc_commit_path() {
         return;
     };
     if !dsn_targets_oracle(&conn_str) {
-        eprintln!("[SKIP] DSN does not target Oracle: {conn_str}");
+        eprintln!("[SKIP] DSN does not target Oracle");
         return;
     }
 
@@ -485,7 +485,7 @@ fn test_e2e_xa_oracle_rollback_prepared_path() {
         return;
     };
     if !dsn_targets_oracle(&conn_str) {
-        eprintln!("[SKIP] DSN does not target Oracle: {conn_str}");
+        eprintln!("[SKIP] DSN does not target Oracle");
         return;
     }
 
@@ -543,7 +543,7 @@ fn test_e2e_xa_oracle_one_phase_commit_shortcut() {
         return;
     };
     if !dsn_targets_oracle(&conn_str) {
-        eprintln!("[SKIP] DSN does not target Oracle: {conn_str}");
+        eprintln!("[SKIP] DSN does not target Oracle");
         return;
     }
 
@@ -581,7 +581,7 @@ fn test_e2e_xa_oracle_resume_prepared_after_disconnect() {
         return;
     };
     if !dsn_targets_oracle(&conn_str) {
-        eprintln!("[SKIP] DSN does not target Oracle: {conn_str}");
+        eprintln!("[SKIP] DSN does not target Oracle");
         return;
     }
 
@@ -647,4 +647,41 @@ fn test_e2e_xa_oracle_resume_prepared_after_disconnect() {
     oracle_drop_table(&handles, conn_id, "ora_xa_resume_scratch");
     println!("OK Oracle prepared XID survives disconnect and is recoverable");
     conn.disconnect().expect("disconnect 2");
+}
+
+#[test]
+fn test_e2e_xa_mysql_rollback_at_encoded_component_limit() {
+    if std::env::var("ENABLE_E2E_TESTS").as_deref() != Ok("1")
+        || !helpers::env::get_test_dsn()
+            .is_some_and(|dsn| helpers::env::dsn_targets_engine(&dsn, &["mysql", "mariadb"]))
+    {
+        eprintln!("[SKIP] disposable MySQL connection required");
+        return;
+    }
+    let env = OdbcEnvironment::new();
+    env.init().expect("init");
+    let handles = env.get_handles();
+    let conn = OdbcConnection::connect(handles.clone(), &get_mysql_test_dsn().expect("DSN"))
+        .expect("MySQL connection");
+    let id = conn.get_connection_id();
+    // The engine sends ASCII hex, so 32 raw bytes occupy the 64-byte MySQL limit.
+    let mut g = unique_xid("rollback").gtrid().to_vec();
+    g.resize(32, 0xff);
+    let xid = Xid::new(42, g, vec![0; 32]).expect("32-byte components");
+    let begin = || XaTransaction::start(handles.clone(), id, xid.clone()).expect("start");
+    let prepared = begin().end().expect("end").prepare().expect("prepare");
+    assert!(recover_prepared_xids(handles.clone(), id)
+        .expect("recover")
+        .contains(&xid));
+    prepared.rollback().expect("rollback prepared");
+    assert!(!recover_prepared_xids(handles.clone(), id)
+        .expect("recover after rollback")
+        .contains(&xid));
+    begin()
+        .end()
+        .expect("end")
+        .rollback()
+        .expect("rollback idle");
+    conn.disconnect().expect("disconnect");
+    println!("OK MySQL rollback at encoded component limit");
 }

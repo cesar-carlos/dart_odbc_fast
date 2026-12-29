@@ -172,7 +172,7 @@ void main() {
       expect(codecov, contains('project: default: false'));
       expect(
         codecov,
-        contains('patch: default: target: 90% if_not_found: failure'),
+        contains('patch: default: target: 95% if_not_found: failure'),
       );
       expect(ci, contains('secrets.CODECOV_TOKEN'));
       for (final (flag, report) in const [
@@ -182,7 +182,7 @@ void main() {
         expect(
           codecov,
           contains(
-            '$flag: flags: [$flag] target: 85% threshold: 0% '
+            '$flag: flags: [$flag] target: 90% threshold: 0% '
             'if_not_found: failure',
           ),
         );

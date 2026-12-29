@@ -377,3 +377,65 @@ fn odbc_validate_connection_string_rejects_null_pointer() {
     let code = odbc_validate_connection_string(std::ptr::null(), buf.as_mut_ptr(), 64);
     assert_eq!(code, -1);
 }
+
+#[test]
+#[serial(ffi_pool_txn)]
+fn should_refuse_queries_and_allow_disconnect_after_losing_a_worker() {
+    let Some(dsn) = ffi_test_dsn() else {
+        eprintln!("Skipping: ODBC_TEST_DSN not set");
+        return;
+    };
+    assert_eq!(odbc_init(), 0);
+    let id = odbc_connect(CString::new(dsn).expect("dsn").as_ptr());
+    let sql = c"SELECT 1".as_ptr();
+    let stmt = odbc_prepare(id, sql, 0);
+    assert_ne!(stmt, 0);
+    let cached = state::connection_handles(id)
+        .expect("handles")
+        .lock()
+        .expect("registry")
+        .get_connection(id)
+        .expect("cached connection");
+    // Poison a single connection, leaving the registry usable for cleanup.
+    std::thread::spawn(move || {
+        let _guard = cached.lock().expect("worker acquires connection");
+        panic!("lost worker");
+    })
+    .join()
+    .expect_err("simulated panic");
+    let mut out = [0xab; 64];
+    let mut written = 99;
+    let none = std::ptr::null();
+    assert_eq!(
+        odbc_exec_query(id, sql, out.as_mut_ptr(), 64, &mut written),
+        -1
+    );
+    assert_eq!(written, 0);
+    assert_eq!(
+        odbc_exec_query_params(id, sql, none, 0, out.as_mut_ptr(), 64, &mut written),
+        -1
+    );
+    assert_eq!(
+        odbc_exec_query_params_options(id, sql, none, 0, 1, out.as_mut_ptr(), 64, &mut written),
+        -1
+    );
+    assert_eq!(
+        odbc_execute(stmt, none, 0, 0, 0, out.as_mut_ptr(), 64, &mut written),
+        -1
+    );
+    assert_eq!(
+        odbc_catalog_tables(
+            id,
+            none.cast(),
+            none.cast(),
+            out.as_mut_ptr(),
+            64,
+            &mut written
+        ),
+        -1
+    );
+    assert_eq!(out, [0xab; 64]);
+    assert_eq!(odbc_stream_start(id, sql, 16), 0);
+    assert_eq!(odbc_close_statement(stmt), 0);
+    assert_eq!(odbc_disconnect(id), 0);
+}

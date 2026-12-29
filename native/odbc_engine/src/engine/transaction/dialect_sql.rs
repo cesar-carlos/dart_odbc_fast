@@ -425,6 +425,35 @@ mod tests {
     }
 
     #[test]
+    fn should_round_up_lock_timeouts_only_for_second_based_dialects() {
+        for (engine, expected) in [
+            (ENGINE_SQLSERVER, Some("SET LOCK_TIMEOUT 1001")),
+            (ENGINE_SQLITE, Some("PRAGMA busy_timeout = 1001")),
+            (ENGINE_DB2, Some("SET CURRENT LOCK TIMEOUT 2")),
+            (
+                ENGINE_MYSQL,
+                Some("SET SESSION innodb_lock_wait_timeout = 2"),
+            ),
+            (
+                ENGINE_MARIADB,
+                Some("SET SESSION innodb_lock_wait_timeout = 2"),
+            ),
+            (ENGINE_ORACLE, None),
+            (ENGINE_SNOWFLAKE, None),
+            (ENGINE_UNKNOWN, None),
+        ] {
+            let sql = build_lock_timeout_sql(engine, LockTimeout::from_millis(1001))
+                .expect("valid timeout");
+            assert_eq!(sql.as_deref(), expected, "{engine}");
+            assert_eq!(
+                lock_timeout_is_unsupported_skip(engine),
+                expected.is_none(),
+                "{engine}"
+            );
+        }
+    }
+
+    #[test]
     fn lock_timeout_postgres_uses_set_local() {
         let sql = build_lock_timeout_sql(ENGINE_POSTGRES, LockTimeout::from_millis(1500))
             .expect("lock timeout")

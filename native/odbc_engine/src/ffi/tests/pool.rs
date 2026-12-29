@@ -604,3 +604,81 @@ fn should_isolate_pool_errors_when_another_thread_fails_before_readback() {
         format!("Invalid pool ID: {TEST_INVALID_ID}").as_bytes()
     );
 }
+
+#[test]
+#[serial(ffi_pool_txn)]
+fn should_keep_checkout_registered_while_transaction_begin_is_reserved() {
+    let Some(dsn) = ffi_test_dsn() else {
+        eprintln!("Skipping: ODBC_TEST_DSN not set");
+        return;
+    };
+    assert_eq!(odbc_init(), 0);
+    let pool = odbc_pool_create(CString::new(dsn).expect("dsn").as_ptr(), 1);
+    let id = odbc_pool_get_connection(pool);
+    assert_ne!(id, 0);
+    assert_eq!(
+        state::with_transaction_maps_mut(|m| m.insert_begin_in_progress(id)),
+        Some(true)
+    );
+    assert_eq!(odbc_pool_release_connection(id), 1);
+    assert_eq!(odbc_pool_close(pool), 1);
+    assert!(state::contains_pooled_connection(id));
+    state::with_transaction_maps_mut(|m| m.remove_begin_in_progress(id)).expect("release begin");
+    let txn = odbc_transaction_begin(id, 1, 0);
+    assert_ne!(txn, 0);
+    let pending = state::take_transaction_for_finish(txn).expect("pending finish");
+    assert_eq!(odbc_pool_release_connection(id), 1);
+    assert_eq!(odbc_pool_close(pool), 1);
+    pending.rollback().expect("finish rollback");
+    state::finish_transaction(id, txn);
+    assert_eq!(odbc_pool_release_connection(id), 0);
+    assert_eq!(odbc_pool_close(pool), 0);
+}
+
+#[test]
+#[serial(ffi_pool_txn)]
+fn should_fail_closed_and_consume_pool_after_a_worker_panics_with_the_lease() {
+    let Some(dsn) = ffi_test_dsn() else {
+        eprintln!("Skipping: ODBC_TEST_DSN not set");
+        return;
+    };
+    assert_eq!(odbc_init(), 0);
+    let pool = odbc_pool_create(CString::new(dsn).expect("dsn").as_ptr(), 1);
+    let id = odbc_pool_get_connection(pool);
+    let lease = state::get_pooled_connection(id).expect("lease").pooled;
+    let sql = c"SELECT 1".as_ptr();
+    let stmt = odbc_prepare(id, sql, 0);
+    assert_ne!(stmt, 0);
+    // Poison only this disposable lease, never the process-wide registry.
+    let failure = std::thread::spawn(move || {
+        let _guard = lease.lock().expect("worker acquires lease");
+        panic!("worker lost during fetch");
+    })
+    .join()
+    .expect_err("simulated worker panic");
+    assert_eq!(
+        failure.downcast_ref::<&str>(),
+        Some(&"worker lost during fetch")
+    );
+    let mut out = [0xab; 64];
+    let mut written = 99;
+    let none = std::ptr::null();
+    assert_eq!(
+        odbc_exec_query_params(id, sql, none, 0, out.as_mut_ptr(), 64, &mut written),
+        -1
+    );
+    assert_eq!(written, 0);
+    assert_eq!(
+        odbc_exec_query_params_options(id, sql, none, 0, 1, out.as_mut_ptr(), 64, &mut written),
+        -1
+    );
+    assert_eq!(
+        odbc_execute(stmt, none, 0, 0, 0, out.as_mut_ptr(), 64, &mut written),
+        -1
+    );
+    assert_eq!(out, [0xab; 64]);
+    assert_eq!(odbc_stream_start(id, sql, 16), 0);
+    assert_eq!(odbc_pool_close(pool), 1);
+    assert!(!state::contains_pooled_connection(id));
+    assert_eq!(odbc_pool_get_connection(pool), 0);
+}

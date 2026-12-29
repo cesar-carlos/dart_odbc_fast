@@ -254,6 +254,41 @@ mod tests {
     #[test]
     #[ignore]
     #[cfg(feature = "test-helpers")]
+    fn sqlserver_wire_reads_double_and_bit_without_conflating_zero_with_null() {
+        use odbc_api::Cursor;
+        let env = OdbcEnvironment::new();
+        env.init().expect("environment");
+        let conn = OdbcConnection::connect(env.get_handles(), &get_test_dsn().expect("DSN"))
+            .expect("connect");
+        let cached = lock_handles_for_test(&conn.get_handles())
+            .expect("handles")
+            .get_connection(conn.get_connection_id())
+            .expect("connection");
+        {
+            let guard = lock_cached_connection_for_test(&cached).expect("cached connection");
+            let sql="SELECT CAST(2.5 AS FLOAT) AS n, CAST(1 AS bit) AS b UNION ALL SELECT 0,0 UNION ALL SELECT NULL,NULL ORDER BY n DESC";
+            let mut cursor = guard
+                .connection()
+                .execute(sql, (), None)
+                .expect("query")
+                .expect("cursor");
+            for expected in [Some((2.5_f64, 1u8)), Some((0.0, 0)), None] {
+                let mut row = cursor.next_row().expect("fetch").expect("row");
+                let number = read_cell_bytes(&mut row, 1, OdbcType::Double).expect("double");
+                let flag = read_cell_bytes(&mut row, 2, OdbcType::Boolean).expect("bit");
+                assert_eq!(
+                    number,
+                    expected.map(|(n, _)| cell_bytes_from_slice(&n.to_le_bytes()))
+                );
+                assert_eq!(flag, expected.map(|(_, b)| cell_bytes_from_slice(&[b])));
+            }
+        }
+        conn.disconnect().expect("disconnect");
+    }
+
+    #[test]
+    #[ignore]
+    #[cfg(feature = "test-helpers")]
     fn test_read_cell_bytes_integer() {
         let conn_str = get_test_dsn().expect("ODBC_TEST_DSN not set");
 

@@ -18,6 +18,7 @@ void main() {
       () {
         late RecordingTelemetryRepository sink;
         late IOdbcService api;
+        late IOdbcRepository repo;
         late String dsn;
         late String id;
 
@@ -37,6 +38,7 @@ void main() {
             );
           addTearDown(locator.shutdown);
           api = locator.service;
+          repo = locator.repository;
           (await api.initialize()).getOrThrow();
           id = (await api.connect(dsn)).getOrThrow().id;
           addTearDown(() async => (await api.disconnect(id)).getOrThrow());
@@ -379,7 +381,137 @@ void main() {
           });
         }
 
+        test('should_keep_connection_overloads_equivalent_across_encodings',
+            () async {
+          final conn = (await repo.connect(dsn)).getOrThrow();
+          addTearDown(
+            () async => (await repo.disconnect(conn.id)).getOrThrow(),
+          );
+          final stmt = (await repo.prepare(conn.id, sql)).getOrThrow();
+          addTearDown(
+            () async => (await repo.closeStatement(conn.id, stmt)).getOrThrow(),
+          );
+          for (final result in [
+            await repo.executeQueryParamValuesFromObjectsFor(conn, sql, [42]),
+            await repo.executeQueryNamedFor(conn, named, args),
+            await repo.executeQueryDirectedParamsFor(
+              conn,
+              sql,
+              const [DirectedParam(value: 42)],
+            ),
+            await repo.executePreparedParamValuesFromObjectsFor(
+              conn,
+              stmt,
+              [42],
+              null,
+            ),
+            await repo.executeQueryParamBuffer(
+              conn.id,
+              sql,
+              serializeParams(params),
+            ),
+            await repo.streamQueryFor(conn, 'SELECT 42 AS n').first,
+            await repo.streamQueryNamedFor(conn, named, args).first,
+          ]) {
+            expect(result.getOrThrow().rows.single.single.toString(), '42');
+          }
+          for (final result in [
+            await repo.executeQueryColumnarParamValuesFor(
+              conn,
+              sql,
+              params: params,
+            ),
+            await repo
+                .executeQueryColumnarFromObjectsFor(conn, sql, params: [42]),
+          ]) {
+            expect(result.getOrThrow().rowCount, 1);
+          }
+          final multi = (await repo
+                  .executeQueryMultiParamValuesFromObjectsFor(conn, sql, [42]))
+              .getOrThrow();
+          expect(
+            multi.items.single.resultSet!.rows.single.single.toString(),
+            '42',
+          );
+          final items = await repo
+              .streamQueryMultiBatchesFor(conn, 'SELECT 42 AS n')
+              .toList();
+          expect(items, isNotEmpty);
+          expect(items.every((item) => item.isSuccess()), isTrue);
+        });
+
+        test('should_report_native_failures_and_reuse_the_connection',
+            () async {
+          const missing = 'SELECT * FROM missing_contract_table_49';
+          final conn = (await repo.connect(dsn)).getOrThrow();
+          addTearDown(
+            () async => (await repo.disconnect(conn.id)).getOrThrow(),
+          );
+          final failed = [
+            (await repo.executeQuery(conn.id, missing)).exceptionOrNull(),
+            (await repo.executeQueryParamBuffer(conn.id, missing, Uint8List(0)))
+                .exceptionOrNull(),
+            (await repo.executeQueryParamValues(conn.id, missing, const []))
+                .exceptionOrNull(),
+            (await repo.executeQueryColumnarParamValues(
+              conn.id,
+              missing,
+              const [],
+            ))
+                .exceptionOrNull(),
+            (await repo.executeQueryMultiFull(conn.id, missing))
+                .exceptionOrNull(),
+            (await repo
+                    .executeQueryMultiParamValues(conn.id, missing, const []))
+                .exceptionOrNull(),
+            (await repo.streamQueryMultiBatchesFor(conn, missing).single)
+                .exceptionOrNull(),
+            (await repo.streamQueryColumnarFor(conn, missing).single)
+                .exceptionOrNull(),
+            (await repo.streamQueryFor(conn, missing).single).exceptionOrNull(),
+          ];
+          expect(failed, everyElement(isA<OdbcError>()));
+          expect(
+            (await repo.executeQueryFor(conn, 'SELECT 1 AS n'))
+                .getOrThrow()
+                .rowCount,
+            1,
+          );
+        });
+
         if (postgres) {
+          test('should_recover_and_resolve_a_prepared_postgres_branch',
+              () async {
+            final xid = Xid.fromStrings(
+              gtrid: 'resume-${DateTime.now().microsecondsSinceEpoch}',
+              bqual: 'probe',
+            );
+            final session = (await repo.connect(dsn)).getOrThrow();
+            try {
+              final transaction =
+                  (await repo.xaStart(session.id, xid)).getOrThrow();
+              expect(await transaction.end(), isTrue);
+              expect(await transaction.prepare(), isTrue);
+            } finally {
+              (await repo.disconnect(session.id)).getOrThrow();
+            }
+            try {
+              expect((await repo.xaRecover(id)).getOrThrow(), contains(xid));
+              final adopted =
+                  (await repo.xaResumePrepared(id, xid)).getOrThrow();
+              expect(await adopted.rollbackPrepared(), isTrue);
+              expect(
+                (await repo.xaRecover(id)).getOrThrow(),
+                isNot(contains(xid)),
+              );
+            } finally {
+              if ((await repo.xaRecover(id)).getOrThrow().contains(xid)) {
+                final cleanup =
+                    (await repo.xaResumePrepared(id, xid)).getOrThrow();
+                expect(await cleanup.rollbackPrepared(), isTrue);
+              }
+            }
+          });
           test('should_complete_postgres_xa_with_no_orphan_branch', () async {
             final xid = Xid.fromStrings(
               gtrid: 'contract-${DateTime.now().microsecondsSinceEpoch}',

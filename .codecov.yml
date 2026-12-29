@@ -7,17 +7,17 @@ coverage:
       default: false
       dart:
         flags: [dart]
-        target: 85%
+        target: 90%
         threshold: 0%
         if_not_found: failure
       rust:
         flags: [rust]
-        target: 85%
+        target: 90%
         threshold: 0%
         if_not_found: failure
     patch:
       default:
-        target: 90%
+        target: 95%
         if_not_found: failure
 
 flags:

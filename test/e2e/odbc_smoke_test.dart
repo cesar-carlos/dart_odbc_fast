@@ -16,9 +16,13 @@ void main() {
     () {
       ServiceLocator? locator;
       var dsn = '';
+      late String probe;
 
       setUpAll(() async {
         dsn = getTestEnv('ODBC_TEST_DSN') ?? '';
+        probe = detectDatabaseType(dsn) == DatabaseType.oracle
+            ? 'SELECT 1 FROM DUAL'
+            : 'SELECT 1';
         try {
           final sl = ServiceLocator()..initialize(useAsync: true);
           await sl.syncService.initialize();
@@ -43,14 +47,14 @@ void main() {
           final queryResult =
               await locator!.syncService.executeQueryParamValuesFromObjects(
             connection.id,
-            'SELECT 1',
+            probe,
             [],
           );
 
           expect(queryResult.isSuccess(), isTrue);
           queryResult.fold(
             (result) {
-              expect(result.rowCount, greaterThanOrEqualTo(0));
+              expect(result.rows.single.single.toString(), '1');
             },
             (_) => fail('Query should succeed'),
           );
@@ -69,14 +73,14 @@ void main() {
           final queryResult =
               await locator!.asyncService.executeQueryParamValuesFromObjects(
             connection.id,
-            'SELECT 1',
+            probe,
             [],
           );
 
           expect(queryResult.isSuccess(), isTrue);
           queryResult.fold(
             (result) {
-              expect(result.rowCount, greaterThanOrEqualTo(0));
+              expect(result.rows.single.single.toString(), '1');
             },
             (_) => fail('Query should succeed'),
           );
@@ -102,7 +106,7 @@ void main() {
         final queryResult =
             await locator!.syncService.executeQueryParamValuesFromObjects(
           connection.id,
-          'SELECT 1',
+          probe,
           [],
         );
         expect(queryResult.isSuccess(), isTrue);
@@ -139,7 +143,7 @@ void main() {
         final queryResult =
             await locator!.asyncService.executeQueryParamValuesFromObjects(
           connection.id,
-          'SELECT 1',
+          probe,
           [],
         );
         expect(queryResult.isSuccess(), isTrue);
