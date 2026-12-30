@@ -627,7 +627,7 @@ fn should_keep_column_types_and_null_positions_when_fetch_spans_blocks() {
         .expect("disposable SQL Server");
     let cursor=conn.execute("SELECT 12, CAST(5000000000 AS bigint), CAST(2.5 AS float),
       CAST('2026-01-02' AS date), CAST('12:13:14' AS time(0)), CAST('2026-01-02T12:13:14' AS datetime2),
-      N'ODBC', 0x0041 UNION ALL SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL",(),None)
+      N'ODBC', 0x0041, CAST(1 AS bit) UNION ALL SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL",(),None)
       .expect("select scalar types").expect("cursor");
     let types = [
         OdbcType::Integer,
@@ -638,6 +638,7 @@ fn should_keep_column_types_and_null_positions_when_fetch_spans_blocks() {
         OdbcType::Timestamp,
         OdbcType::NVarchar,
         OdbcType::Binary,
+        OdbcType::Boolean,
     ];
     let descs = vec![
         BufferDesc::I32 { nullable: true },
@@ -648,6 +649,7 @@ fn should_keep_column_types_and_null_positions_when_fetch_spans_blocks() {
         BufferDesc::Timestamp { nullable: true },
         BufferDesc::WText { max_str_len: 8 },
         BufferDesc::Binary { length: 2 },
+        BufferDesc::Bit { nullable: true },
     ];
     let meta = types
         .iter()
@@ -658,12 +660,13 @@ fn should_keep_column_types_and_null_positions_when_fetch_spans_blocks() {
         .collect();
     let (_, rows) = fetch_columnar_into(cursor, meta, &types, descs, 1).expect("two blocks");
     assert_eq!(rows.row_count, 2);
-    assert_eq!(rows.columns.len(), 8);
+    assert_eq!(rows.columns.len(), 9);
     for (index, col) in rows.columns.into_iter().enumerate() {
         match col.data {
             ColumnData::Integer(v) => assert_eq!(v, [Some(12), None]),
             ColumnData::BigInt(v) => assert_eq!(v, [Some(5000000000), None]),
             ColumnData::Binary(v) => assert_eq!(v, [Some(vec![0, 65]), None]),
+            ColumnData::Varchar(v) if index == 8 => assert_eq!(v, [Some(vec![1]), None]),
             ColumnData::Varchar(v) if index == 2 => {
                 assert_eq!(v, [Some(2.5_f64.to_le_bytes().to_vec()), None])
             }
@@ -949,6 +952,213 @@ fn live_pool() -> std::sync::Arc<odbc_engine::pool::ConnectionPool> {
     assert_eq!(std::env::var("ENABLE_E2E_TESTS").as_deref(), Ok("1"));
     let dsn = std::env::var("ODBC_TEST_DSN").expect("disposable SQL Server");
     std::sync::Arc::new(odbc_engine::pool::ConnectionPool::new(&dsn, 4).expect("pool"))
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_execute_outer_output_for_insert_update_and_delete() {
+    use odbc_engine::plugins::{
+        capabilities::{returning::DmlVerb, Returnable},
+        sqlserver::SqlServerPlugin,
+    };
+    use odbc_engine::{execute_query_with_connection, BinaryProtocolDecoder};
+
+    let pool = live_pool();
+    let lease = pool.get().expect("SQL Server connection");
+    let conn = lease.get_connection();
+    let read = |query: &str| {
+        let bytes = execute_query_with_connection(conn, query).expect("execute DML");
+        BinaryProtocolDecoder::parse(&bytes)
+            .expect("output rows")
+            .rows
+    };
+    for (verb, sql, expected) in [
+        (
+            DmlVerb::Insert,
+            "INSERT INTO @t(id) SELECT 1 UNION ALL SELECT 2",
+            "SELECT 1 UNION ALL SELECT 2",
+        ),
+        (
+            DmlVerb::Update,
+            "UPDATE t SET id = (SELECT 42 /* WHERE */) FROM @t AS t WHERE id = 0",
+            "SELECT 42",
+        ),
+        (
+            DmlVerb::Delete,
+            "DELETE t FROM @t AS t WHERE id = 0",
+            "SELECT 0",
+        ),
+    ] {
+        let statement = SqlServerPlugin::new()
+            .append_returning_clause(sql, verb, &["id"])
+            .unwrap();
+        let mut actual = read(&format!(
+            "SET NOCOUNT ON; DECLARE @t TABLE (id int); INSERT @t VALUES (0); {statement}"
+        ));
+        actual.sort();
+        assert_eq!(actual, read(expected));
+    }
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_rollback_callback_error_and_restore_connection_for_reuse() {
+    use odbc_engine::engine::{IsolationLevel, OdbcConnection, OdbcEnvironment, Transaction};
+    use odbc_engine::{execute_query_with_connection, BinaryProtocolDecoder, OdbcError};
+    assert_eq!(std::env::var("ENABLE_E2E_TESTS").as_deref(), Ok("1"));
+    let dsn = std::env::var("ODBC_TEST_DSN").expect("SQL Server DSN");
+    let env = OdbcEnvironment::new();
+    env.init().unwrap();
+    let db = OdbcConnection::connect(env.get_handles(), &dsn).expect("SQL Server connection");
+    let handles = db.get_handles();
+    let id = db.get_connection_id();
+    handles
+        .lock()
+        .unwrap()
+        .with_connection(id, |conn| {
+            conn.execute("CREATE TABLE #rollback_probe (id int)", (), None)?;
+            Ok(())
+        })
+        .unwrap();
+    let failed = Transaction::execute(handles.clone(), id, IsolationLevel::ReadCommitted, |tx| {
+        tx.execute_sql("INSERT INTO #rollback_probe VALUES (1)")?;
+        Err::<(), _>(OdbcError::ValidationError("abort callback".into()))
+    });
+    assert!(
+        matches!(&failed, Err(OdbcError::ValidationError(m)) if m == "abort callback"),
+        "{failed:?}"
+    );
+    Transaction::execute(handles.clone(), id, IsolationLevel::ReadCommitted, |tx| {
+        tx.execute_sql("INSERT INTO #rollback_probe VALUES (2)")
+    })
+    .expect("connection remains reusable");
+    let rows = handles
+        .lock()
+        .unwrap()
+        .with_connection(id, |conn| {
+            execute_query_with_connection(conn, "SELECT id FROM #rollback_probe")
+        })
+        .unwrap();
+    assert_eq!(
+        BinaryProtocolDecoder::parse(&rows).unwrap().rows,
+        vec![vec![Some(2i32.to_le_bytes().to_vec())]]
+    );
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_release_managed_pools_and_reject_closed_ids() {
+    use odbc_engine::engine::ConnectionManager;
+    assert_eq!(std::env::var("ENABLE_E2E_TESTS").as_deref(), Ok("1"));
+    let manager = ConnectionManager::new();
+    let dsn = std::env::var("ODBC_TEST_DSN").expect("SQL Server DSN");
+    let id = manager.create_pool(dsn.clone(), 1).expect("pool");
+    let pool = manager.get_pool(id).unwrap();
+    let lease = pool.lock().unwrap().get().expect("one connection");
+    assert_eq!(manager.get_pool_state(id).unwrap().idle, 0);
+    drop(lease);
+    assert_eq!(manager.get_pool_state(id).unwrap().idle, 1);
+    manager.close_pool(id).unwrap();
+    assert!(manager.get_pool_state(id).is_err());
+    assert!(manager.get_pool(id).is_err());
+    assert!(manager.close_pool(id).is_err());
+    let next = manager.create_pool(dsn, 1).unwrap();
+    assert_ne!(next, id);
+    manager.close_pool(next).unwrap();
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_return_inout_values_after_draining_results_with_timeout() {
+    use odbc_engine::engine::ExecutionEngine;
+    use odbc_engine::protocol::{
+        BoundParam,
+        ParamDirection::{InOut, Output},
+        RowBufferEncoder,
+    };
+    use ParamValue::{BigInt, Integer, String as Text};
+    let pool = live_pool();
+    let lease = pool.get().expect("SQL Server connection");
+    let conn = lease.get_connection();
+    conn.execute(
+        "CREATE PROCEDURE #out_values
+        @i int OUTPUT, @b bigint OUTPUT, @s varchar(32) OUTPUT,
+        @out bigint OUTPUT, @optional varchar(32) OUTPUT AS
+        BEGIN SET NOCOUNT ON; SELECT @i; SELECT @s;
+        SET @i += 1; SET @b += 2; SET @s = @s + 'ok';
+        SET @out = @b + 1; SET @optional = NULL; END",
+        (),
+        None,
+    )
+    .expect("temporary procedure");
+    let engine = ExecutionEngine::new(8);
+    let bound = [
+        (InOut, Integer(3)),
+        (InOut, BigInt(5_000_000_000)),
+        (InOut, Text("ab".into())),
+        (Output, BigInt(0)),
+        (Output, Text(String::new())),
+    ]
+    .map(|(direction, value)| BoundParam { direction, value });
+    let bytes = engine
+        .execute_query_with_bound_params_and_timeout(
+            conn,
+            "{CALL #out_values(?, ?, ?, ?, ?)}",
+            &bound,
+            Some(5),
+            Some(1),
+        )
+        .expect("output procedure");
+    let footer = RowBufferEncoder::append_output_footer(
+        Vec::new(),
+        &[
+            Integer(4),
+            BigInt(5_000_000_002),
+            Text("abok".into()),
+            BigInt(5_000_000_003),
+            ParamValue::Null,
+        ],
+    );
+    assert!(bytes.ends_with(&footer));
+    assert!(engine
+        .execute_query_with_bound_params_and_timeout(
+            conn,
+            "{CALL #missing_procedure(?, ?, ?, ?, ?)}",
+            &bound,
+            Some(5),
+            None
+        )
+        .is_err());
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_bind_typed_and_null_params_with_a_timeout_after_driver_error() {
+    use odbc_engine::{engine::ExecutionEngine, BinaryProtocolDecoder};
+    let pool = live_pool();
+    let lease = pool.get().expect("SQL Server connection");
+    let engine = ExecutionEngine::new(8);
+    let run = |sql: &str, value| {
+        engine.execute_query_with_params_and_timeout(
+            lease.get_connection(),
+            sql,
+            &[value],
+            Some(5),
+            Some(1),
+        )
+    };
+    assert!(run("SELECT CAST(? AS invalid_type)", ParamValue::Integer(1)).is_err());
+    let sql = "SELECT CAST(? AS int)";
+    for (value, expected) in [
+        (ParamValue::Null, None),
+        (ParamValue::Integer(7), Some(7i32.to_le_bytes().to_vec())),
+    ] {
+        let bytes = run(sql, value).expect("bind parameter");
+        assert_eq!(
+            BinaryProtocolDecoder::parse(&bytes).unwrap().rows[0][0],
+            expected
+        );
+    }
 }
 
 #[test]

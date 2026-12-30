@@ -187,6 +187,43 @@ void main() {
     expect(error.details.transactionId, xid.toString());
     expect(native.getWorkerPoolStats().failedRequests, 1);
   });
+  test('snapshot keeps typed worker failures and collection errors', () {
+    const variants = {
+      WorkerErrorKind.unsupported: UnsupportedFeatureError,
+      WorkerErrorKind.resourceLimit: ResourceLimitReachedError,
+      WorkerErrorKind.protocol: MalformedPayloadError,
+      WorkerErrorKind.cancelled: CancelledError,
+      WorkerErrorKind.noMoreResults: NoMoreResultsError,
+      WorkerErrorKind.worker: WorkerCrashedError,
+      WorkerErrorKind.rollback: RollbackFailedError,
+    };
+    for (final entry in variants.entries) {
+      final failure = WorkerFailureSnapshot(
+        message: 'driver failure',
+        operation: 'executeQuery',
+        requestId: 7,
+        sqlState: 'HY000',
+        nativeCode: 12,
+        secondary: 'collection failure',
+        kind: entry.key,
+      ).toError(2);
+      expect(failure.runtimeType, entry.value);
+      expect(failure.sqlState, 'HY000');
+      expect(failure.nativeCode, 12);
+      final secondary = failure.details.secondaryErrors.single;
+      expect(secondary.details.cause, 'collection failure');
+      expect(secondary.code, OdbcErrorCode.internal);
+    }
+    final incomplete = const WorkerFailureSnapshot(
+      message: 'bulk',
+      operation: 'insert',
+      requestId: 9,
+      kind: WorkerErrorKind.bulkPartial,
+    ).toError(2);
+    expect(incomplete, isA<MalformedPayloadError>());
+    expect(incomplete.code, OdbcErrorCode.protocol);
+  });
+
   test('snapshot preserves uncertain outcome and secondary diagnostics', () {
     final original = QueryError(
       message: 'SQL failure',
@@ -194,6 +231,9 @@ void main() {
       nativeCode: 12,
       details: OdbcErrorDetails(
         operation: 'executeQuery',
+        connectionId: 'session-42',
+        transactionId: 'tx-2',
+        attempt: 3,
         cause: StateError('worker cause'),
         stackTrace: StackTrace.current,
         outcomeUnknown: true,
@@ -213,6 +253,9 @@ void main() {
         WorkerFailureSnapshot.fromError(original, requestId: 7).toError(2);
     expect(transported.sqlState, '42000');
     expect(transported.nativeCode, 12);
+    expect(transported.details.connectionId, 'session-42');
+    expect(transported.details.transactionId, 'tx-2');
+    expect(transported.details.attempt, 3);
     expect(transported.details.outcomeUnknown, isTrue);
     expect(transported.details.cause, contains('worker cause'));
     expect(transported.details.stackTrace, isNotNull);

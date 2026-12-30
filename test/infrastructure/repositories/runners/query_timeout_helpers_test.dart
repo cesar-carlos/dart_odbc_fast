@@ -1,10 +1,89 @@
 import 'dart:async';
 
+import 'package:odbc_fast/domain/errors/odbc_error.dart';
 import 'package:odbc_fast/infrastructure/repositories/runners/query_timeout_helpers.dart';
 import 'package:test/test.dart';
 
 void main() {
   group('streamWithQueryTimeout', () {
+    test('explicit cancellation still reports a source cleanup error',
+        () async {
+      final source = StreamController<int>(
+        onCancel: () async => throw Exception('explicit cancellation'),
+      );
+      final sub = streamWithQueryTimeout(
+        source: source.stream,
+        queryTimeout: const Duration(seconds: 2),
+        onTimeoutItem: -1,
+      ).listen((_) {});
+      await expectLater(
+        sub.cancel(),
+        throwsA(
+          isA<Exception>().having(
+            (error) => error.toString(),
+            'message',
+            contains('explicit cancellation'),
+          ),
+        ),
+      );
+    });
+
+    test('forwards normal completion without a timeout item', () async {
+      final values = await streamWithQueryTimeout(
+        source: Stream.fromIterable([1, 2]),
+        queryTimeout: const Duration(seconds: 2),
+        onTimeoutItem: -1,
+      ).toList();
+      expect(values, [1, 2]);
+    });
+
+    test('preserves query error and attaches the cancellation failure',
+        () async {
+      final source = StreamController<int>(
+        onCancel: () async => throw Exception('cleanup'),
+      );
+      final results = streamWithQueryTimeout(
+        source: source.stream,
+        queryTimeout: const Duration(seconds: 2),
+        onTimeoutItem: -1,
+      );
+      final done = expectLater(
+        results,
+        emitsInOrder([
+          emitsError(
+            isA<OdbcError>()
+                .having((e) => e.sqlState, 'sqlState', '42000')
+                .having(
+                  (e) => e.details.secondaryErrors.single.details.operation,
+                  'cleanup operation',
+                  'streamCleanup',
+                ),
+          ),
+          emitsDone,
+        ]),
+      );
+      source.addError(const QueryError(message: 'query', sqlState: '42000'));
+      await done;
+    });
+
+    test('timeout reports the cleanup failure once', () async {
+      var count = 0;
+      final source = StreamController<String>(
+        onCancel: () async {
+          count++;
+          throw Exception('cleanup');
+        },
+      );
+      final values = await streamWithQueryTimeout(
+        source: source.stream,
+        queryTimeout: const Duration(milliseconds: 10),
+        onTimeoutItem: 'timeout',
+        onCleanupError: (primary, error, _) => '$primary / $error',
+      ).toList();
+      expect(values, ['timeout / Exception: cleanup']);
+      expect(count, 1);
+    });
+
     test('should_forward_pause_resume_and_timeout_during_pause', () async {
       var pauses = 0;
       var resumes = 0;

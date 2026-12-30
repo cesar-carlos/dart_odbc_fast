@@ -5,6 +5,22 @@ Versions: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
+## [Unreleased]
+
+### Fixed
+
+- SQL Server places `OUTPUT` before the outer DML clause, ignoring quoted
+  text, comments and nested queries. Empty output projections are rejected.
+- Text `OUT` and `INOUT` bindings exclude the terminating NUL from the
+  declared column size, avoiding SQL Server error 8018 on Windows.
+- Nested FFI calls preserve the outer byte count and stream status.
+  Invalid buffer sizes and inconsistent result lengths are rejected.
+- Telemetry now delivers buffered items to the configured exporter, waits for
+  pending exports on shutdown and reports failures without replaying
+  successful items. SQL logs retain UTF-8 identifiers.
+- Worker diagnostics retain connection, transaction and attempt information.
+  Stream cleanup errors no longer surface twice after a timeout or query error.
+
 ## [5.3.2] - 2026-12-29
 
 ### Performance

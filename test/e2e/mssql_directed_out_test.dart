@@ -25,17 +25,19 @@ import '../helpers/load_env.dart';
 const _procName = 'odbc_e2e_directed_out';
 
 /// First batch: `CREATE PROCEDURE` must be the only statement in its batch.
-/// One `INT` output (reliable on **SQL Server Native Client 11.0** + DRT1).
-/// Some clients error with `8000`/`8018` when a second *wide* `OUTPUT` is bound
-/// (deprecated LOB) — use **ODBC Driver 17+ for SQL Server** for *multi* `OUT`
-/// (see `doc/development/docker-test-stack.md`).
+/// The optional text parameters exercise SQL Server's 4000-unit limit.
+/// Including the terminator in ColumnSize used to trigger error 8018.
 const _sqlCreate = '''
 CREATE PROCEDURE dbo.$_procName
-  @a int OUTPUT
+  @a int OUTPUT,
+  @label nvarchar(4000) = NULL OUTPUT,
+  @copy nvarchar(4000) = NULL OUTPUT
 AS
 BEGIN
   SET NOCOUNT ON;
   SET @a = 42;
+  SET @copy = @label;
+  SET @label = N'OK';
 END
 ''';
 
@@ -207,6 +209,47 @@ void main() {
               : 'ODBC_TEST_DSN is not a SQL Server DSN (directed OUT is for '
                   'mssql only)',
     );
+
+    for (final async in [false, true]) {
+      test(
+        'full width text OUT and INOUT preserve all 4000 units (async=$async)',
+        () async {
+          if (initFailure != null || locator == null) {
+            fail(initFailure ?? 'ServiceLocator is null');
+          }
+          final service = async ? locator!.asyncService : locator!.syncService;
+          final connection = (await service.connect(dsn)).getOrThrow();
+          final label = 'x' * 3999 + 'Z';
+          try {
+            final result = await service.executeQueryDirectedParams(
+              connection.id,
+              '{CALL dbo.$_procName(?, ?, ?)}',
+              [
+                ..._directedOut,
+                DirectedParam(
+                  value: label,
+                  type: SqlDataType.nVarChar(length: 4000),
+                  direction: ParamDirection.inOut,
+                ),
+                DirectedParam(
+                  value: '',
+                  type: SqlDataType.nVarChar(length: 4000),
+                  direction: ParamDirection.output,
+                ),
+              ],
+            );
+            final values = result.getOrThrow().outputParamValues;
+            expect(values, hasLength(3));
+            expect((values[0] as ParamValueInt32).value, 42);
+            expect((values[1] as ParamValueString).value, 'OK');
+            expect((values[2] as ParamValueString).value, label);
+          } finally {
+            await service.disconnect(connection.id);
+          }
+        },
+        skip: run ? false : _kSkipEnv,
+      );
+    }
 
     test(
       'async service: same CALL and OUT1 assertions',

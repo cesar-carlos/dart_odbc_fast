@@ -360,6 +360,22 @@ mod tests {
     };
 
     #[test]
+    fn read_committed_must_clear_dirty_reads_on_sqlite_and_set_oracle_isolation() {
+        for (engine, sql) in [
+            (ENGINE_SQLITE, "PRAGMA read_uncommitted = 0"),
+            (
+                ENGINE_ORACLE,
+                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+            ),
+        ] {
+            assert_eq!(
+                build_isolation_sql(engine, IsolationLevel::ReadCommitted).unwrap(),
+                IsolationSql::Execute(Cow::Borrowed(sql))
+            );
+        }
+    }
+
+    #[test]
     fn isolation_sql_postgres_uses_sql92_set() {
         let sql = build_isolation_sql(ENGINE_POSTGRES, IsolationLevel::ReadCommitted)
             .expect("postgres isolation");

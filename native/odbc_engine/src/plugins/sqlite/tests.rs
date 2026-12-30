@@ -8,6 +8,27 @@ use crate::protocol::types::OdbcType;
 use crate::protocol::ParamValue;
 
 #[test]
+fn should_match_sqlite_driver_capabilities_and_declared_affinities() {
+    use crate::plugins::capabilities::IdentifierQuoter;
+    use crate::plugins::driver_plugin::OptimizationRule;
+    let plugin: SqlitePlugin = Default::default();
+    let caps = plugin.get_capabilities();
+    assert_eq!(caps.driver_name, "SQLite");
+    assert!(caps.supports_prepared_statements && caps.supports_batch_operations);
+    assert!(caps.supports_streaming && caps.supports_array_fetch);
+    assert!(plugin.get_optimization_rules().iter().any(|rule|
+        matches!(rule, OptimizationRule::UseArrayFetch { size } if *size == caps.max_row_array_size)));
+    assert_eq!(plugin.map_type_extended(4, None), OdbcType::Integer);
+    assert_eq!(
+        plugin.map_type_extended(4, Some("NUMERIC(9,2)")),
+        OdbcType::Decimal
+    );
+    assert!(plugin.supports_returning() && plugin.returns_resultset());
+    assert!(plugin.needs_quoting("MixedCase"));
+    assert!(plugin.list_columns_sql("  ", None).is_err());
+}
+
+#[test]
 fn name_is_sqlite() {
     assert_eq!(SqlitePlugin::new().name(), "sqlite");
 }

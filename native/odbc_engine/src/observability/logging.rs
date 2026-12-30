@@ -10,7 +10,7 @@ pub const ENV_LOG_RAW_SQL: &str = "ODBC_FAST_LOG_RAW_SQL";
 ///
 /// The implementation is intentionally simple: it scans the string, replacing
 /// `'...'` (single-quoted strings, with `''` escape) and runs of digits/decimal
-/// numbers with `?`. Identifiers in double quotes (`"name"`) are preserved.
+/// numbers with `?`. Numeric runs are masked even inside double quotes.
 ///
 /// Set `ODBC_FAST_LOG_RAW_SQL=1` to bypass sanitisation (useful in
 /// dev/troubleshooting; never set in production).
@@ -60,10 +60,12 @@ pub fn sanitize_sql_for_log(sql: &str) -> String {
                 }
             }
             _ => {
-                // Push raw character (preserves UTF-8 because `b` matched ASCII fast path).
-                // For multi-byte UTF-8, just copy the byte; we don't decode.
-                out.push(b as char);
-                i += 1;
+                // ASCII delimiters always fall on UTF-8 boundaries.
+                let start = i;
+                while i < bytes.len() && !matches!(bytes[i], b'\'' | b'0'..=b'9') {
+                    i += 1;
+                }
+                out.push_str(&sql[start..i]);
             }
         }
     }
@@ -234,6 +236,16 @@ mod tests {
         assert_eq!(
             sanitize_sql_for_log(sql),
             "SELECT * FROM users WHERE name = ? AND id = ?"
+        );
+    }
+
+    #[test]
+    fn sanitize_sql_preserves_unicode_and_escaped_identifiers() {
+        assert_eq!(
+            sanitize_sql_for_log(
+                "SELECT \"mês\"\"2\", 名 FROM ação WHERE nota = 'privado' AND id = 41"
+            ),
+            "SELECT \"mês\"\"?\", 名 FROM ação WHERE nota = ? AND id = ?"
         );
     }
 

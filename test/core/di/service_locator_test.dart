@@ -3,13 +3,33 @@ import 'package:odbc_fast/core/di/service_locator.dart';
 import 'package:odbc_fast/domain/entities/odbc_usage_profile.dart';
 import 'package:odbc_fast/domain/entities/result_encoding.dart';
 import 'package:odbc_fast/domain/repositories/odbc_repository.dart';
+import 'package:odbc_fast/domain/services/simple_telemetry_service.dart';
 import 'package:odbc_fast/infrastructure/native/async_native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/native/audit/async_odbc_audit_logger.dart';
 import 'package:odbc_fast/infrastructure/native/audit/odbc_audit_logger.dart';
 import 'package:test/test.dart';
 
+import '../../helpers/recording_telemetry_repository.dart';
+
 void main() {
   group('ServiceLocator', () {
+    test('narrow telemetry services stay identical from first sync access', () {
+      final locator = ServiceLocator();
+      final sink = SimpleTelemetryService(RecordingTelemetryRepository());
+      locator.initialize(telemetry: sink);
+      addTearDown(locator.shutdown);
+      expect(locator.telemetry, same(sink));
+      final first = locator.transactionService;
+      expect(locator.transactionService, same(first));
+      expect(locator.poolService, isNot(same(locator.service)));
+      expect(locator.adminService, isNot(same(locator.service)));
+      expect(locator.queryService, isNot(same(locator.service)));
+      expect(
+        locator.recommendedStreamChunkSizeBytes,
+        locator.resolvedUsageProfile.recommendedStreamChunkSizeBytes,
+      );
+    });
+
     test('should_return_identical_singleton_from_factory', () {
       expect(identical(ServiceLocator(), ServiceLocator()), isTrue);
     });

@@ -195,6 +195,100 @@ mod tests {
     }
 
     #[test]
+    fn packed_columns_preserve_variable_widths_and_null_markers() {
+        use odbc_api::buffers::{AnyBuffer, BinColumn, ColumnBuffer, WCharColumn};
+        use odbc_api::sys::{Date, Time};
+        fn encode(kind: OdbcType, slice: AnySlice<'_>) -> Vec<u8> {
+            let mut out = Vec::new();
+            append_slice(&mut out, kind, slice).unwrap();
+            out
+        }
+        let AnyBuffer::NullableI64(mut ids) =
+            AnyBuffer::from_desc(2, BufferDesc::I64 { nullable: true })
+        else {
+            unreachable!()
+        };
+        ids.writer_n(2).write([Some(-2), None].into_iter());
+        assert_eq!(
+            encode(OdbcType::BigInt, AnySlice::NullableI64(ids.iter(2))),
+            [&[0][..], &(-2i64).to_le_bytes(), &[1]].concat()
+        );
+        let AnyBuffer::NullableDate(mut dates) =
+            AnyBuffer::from_desc(2, BufferDesc::Date { nullable: true })
+        else {
+            unreachable!()
+        };
+        dates.writer_n(2).write(
+            [
+                None,
+                Some(Date {
+                    year: 2024,
+                    month: 2,
+                    day: 29,
+                }),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            encode(OdbcType::Date, AnySlice::NullableDate(dates.iter(2))),
+            [&[1, 0, 10, 0, 0, 0][..], b"2024-02-29"].concat()
+        );
+        let AnyBuffer::NullableTime(mut times) =
+            AnyBuffer::from_desc(2, BufferDesc::Time { nullable: true })
+        else {
+            unreachable!()
+        };
+        times.writer_n(2).write(
+            [
+                None,
+                Some(Time {
+                    hour: 3,
+                    minute: 4,
+                    second: 5,
+                }),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            encode(OdbcType::Time, AnySlice::NullableTime(times.iter(2))),
+            [&[1, 0, 8, 0, 0, 0][..], b"03:04:05"].concat()
+        );
+        let mut binary = BinColumn::new(3, 2);
+        binary.set_value(0, Some(&[0, 255]));
+        binary.set_value(1, Some(&[]));
+        binary.set_value(2, None);
+        assert_eq!(
+            encode(OdbcType::Binary, AnySlice::Binary(binary.view(3))),
+            [0, 2, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 1]
+        );
+        let mut text = WCharColumn::new(2, 2);
+        text.set_value(0, None);
+        text.set_value(1, Some(&[]));
+        assert_eq!(
+            encode(OdbcType::NVarchar, AnySlice::WText(text.view(2))),
+            [1, 0, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn incompatible_driver_buffers_do_not_write_partial_columns() {
+        for kind in [
+            OdbcType::Integer,
+            OdbcType::BigInt,
+            OdbcType::NVarchar,
+            OdbcType::Binary,
+        ] {
+            let mut acc = super::super::ColumnAccumulator::new(kind);
+            let err = acc.append_from_slice(AnySlice::I8(&[1]), 3).unwrap_err();
+            assert!(err.to_string().contains("column 3"));
+            let mut out = vec![42];
+            let err = append_slice(&mut out, kind, AnySlice::I8(&[1])).unwrap_err();
+            assert!(err.to_string().contains(&format!("{kind:?}")));
+            assert_eq!(out, [42]);
+        }
+    }
+
+    #[test]
     fn should_append_lossy_utf8_for_all_code_units_and_surrogate_boundaries() {
         let mut wide = vec![0xd800, 0xdc00, 0xdbff, 0xdfff, 0xdbff, 0xd800, 0x41, 0xdc00];
         for unit in 0..=u16::MAX {

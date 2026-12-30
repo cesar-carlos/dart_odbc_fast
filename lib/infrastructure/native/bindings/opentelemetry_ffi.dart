@@ -92,7 +92,12 @@ class OpenTelemetryFFI implements TelemetryNativeClient {
     }
   }
 
-  int _legacySuccessCode(int nativeCode) => nativeCode == 0 ? 1 : nativeCode;
+  // Native failure code 1 must not alias the legacy success value.
+  int _legacySuccessCode(int nativeCode) => switch (nativeCode) {
+        0 => 1,
+        1 => 0,
+        _ => nativeCode,
+      };
 
   /// Initializes telemetry exporter.
   ///
@@ -196,19 +201,28 @@ class OpenTelemetryFFI implements TelemetryNativeClient {
 
   @override
   int updateTrace(String traceId, String endTime, String attributesJson) =>
-      exportTrace(
-        '{"trace_id":"$traceId",'
-        '"end_time":"$endTime",'
-        '"attributes":$attributesJson}',
-      );
+      _exportUpdate('trace_id', traceId, endTime, attributesJson);
 
   @override
   int updateSpan(String spanId, String endTime, String attributesJson) =>
-      exportTrace(
-        '{"span_id":"$spanId",'
-        '"end_time":"$endTime",'
-        '"attributes":$attributesJson}',
-      );
+      _exportUpdate('span_id', spanId, endTime, attributesJson);
+
+  int _exportUpdate(String key, String id, String endTime, String attributes) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(attributes);
+    } on FormatException {
+      _lastLocalError = 'Invalid telemetry attributes JSON';
+      return 0;
+    }
+    return exportTrace(
+      jsonEncode({
+        key: id,
+        'end_time': endTime,
+        'attributes': decoded,
+      }),
+    );
+  }
 
   @override
   int flush() => 1;

@@ -23,6 +23,9 @@ class WorkerFailureSnapshot {
     required this.operation,
     required this.requestId,
     this.connectionId,
+    this.logicalConnectionId,
+    this.transactionId,
+    this.attempt,
     this.sqlState,
     this.nativeCode,
     this.code = OdbcErrorCode.query,
@@ -45,6 +48,9 @@ class WorkerFailureSnapshot {
         message: error.message,
         operation: error.details.operation ?? 'nativeOperation',
         requestId: requestId,
+        logicalConnectionId: error.details.connectionId,
+        transactionId: error.details.transactionId,
+        attempt: error.details.attempt,
         sqlState: error.sqlState,
         nativeCode: error.nativeCode,
         code: error.code,
@@ -68,6 +74,9 @@ class WorkerFailureSnapshot {
   final String operation;
   final int requestId;
   final int? connectionId;
+  final String? logicalConnectionId;
+  final String? transactionId;
+  final int? attempt;
   final String? sqlState;
   final int? nativeCode;
   final OdbcErrorCode code;
@@ -102,7 +111,9 @@ class WorkerFailureSnapshot {
       operation: operation,
       requestId: requestId,
       workerId: workerId,
-      connectionId: connectionId?.toString(),
+      connectionId: logicalConnectionId ?? connectionId?.toString(),
+      transactionId: transactionId,
+      attempt: attempt,
       cause: cause,
       stackTrace:
           stackTrace == null ? null : StackTrace.fromString(stackTrace!),

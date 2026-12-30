@@ -255,6 +255,45 @@ fn should_build_postgres_upsert_sql_via_registry() {
 }
 
 #[test]
+fn should_apply_returning_contracts_for_recognized_drivers() {
+    let registry = PluginRegistry::default();
+    let sql = "INSERT INTO t (n) VALUES (?)";
+    for driver in [
+        "SQLite3 ODBC Driver",
+        "MariaDB Connector/ODBC",
+        "SnowflakeDSIIDriver",
+    ] {
+        let dsn = format!("Driver={{{driver}}};");
+        let result = registry
+            .append_returning_sql(&dsn, sql, DmlVerb::Insert, &["id"])
+            .expect("recognized driver")
+            .expect("returning");
+        assert_eq!(result, format!("{sql} RETURNING \"id\""));
+    }
+    let result =
+        registry.append_returning_sql("Driver={Sybase ASE};", sql, DmlVerb::Insert, &["id"]);
+    assert!(matches!(
+        result,
+        Some(Err(crate::error::OdbcError::UnsupportedFeature(_)))
+    ));
+}
+
+#[test]
+fn should_fall_back_to_odbc_codes_when_vendor_type_is_unknown() {
+    use crate::plugins::{capabilities::TypeCatalog, mariadb::MariaDbPlugin, sybase::SybasePlugin};
+    let sybase: SybasePlugin = Default::default();
+    assert_eq!(sybase.map_type_extended(12, Some(" TIME ")), OdbcType::Time);
+    assert_eq!(
+        sybase.map_type_extended(4, Some("custom")),
+        OdbcType::Integer
+    );
+    assert_eq!(
+        MariaDbPlugin::new().map_type_extended(12, Some("JSON")),
+        OdbcType::Json
+    );
+}
+
+#[test]
 fn should_append_postgres_returning_via_registry() {
     let registry = PluginRegistry::default();
     let conn = "Driver={PostgreSQL};Server=localhost;";

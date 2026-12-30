@@ -5,6 +5,7 @@ import 'package:odbc_fast/application/services/odbc_service.dart';
 import 'package:odbc_fast/application/telemetry/telemetry_odbc_decorators.dart';
 import 'package:odbc_fast/application/telemetry/telemetry_odbc_service_decorator.dart';
 import 'package:odbc_fast/domain/entities/isolation_level.dart';
+import 'package:odbc_fast/domain/entities/odbc_event.dart';
 import 'package:odbc_fast/domain/entities/transaction_access_mode.dart';
 import 'package:odbc_fast/domain/services/simple_telemetry_service.dart';
 import 'package:test/test.dart';
@@ -31,6 +32,33 @@ void main() {
 
     tearDown(() {
       mockRepo.dispose();
+    });
+
+    test('forwards admin state and async stream operations through telemetry',
+        () async {
+      await decorated.initialize();
+      expect(decorated.isInitialized(), mockRepo.isInitialized());
+      final event = WorkerRecovered(timestamp: DateTime.utc(2026));
+      final delivered = expectLater(decorated.events, emits(same(event)));
+      mockRepo.emitEvent(event);
+      await delivered;
+      expect(await decorated.getWorkerPoolStats(), isNull);
+      expect(await decorated.detectDriver('DSN=test'), 'mock');
+      (await decorated.setLogLevel(2)).getOrThrow();
+      final id = (await decorated.streamStartAsync(
+        'test',
+        'SELECT 1',
+        fetchSize: 8,
+        chunkSize: 2,
+      ))
+          .getOrThrow();
+      expect(id, 1);
+      expect((await decorated.streamPollAsync(id)).getOrThrow(), 1);
+      (await decorated.cancelStream(id)).getOrThrow();
+      expect(mockRepo.setLogLevelCalled, isTrue);
+      expect(mockRepo.streamStartAsyncCalled, isTrue);
+      expect(mockRepo.streamPollAsyncCalled, isTrue);
+      expect(mockRepo.cancelStreamCalled, isTrue);
     });
 
     test(

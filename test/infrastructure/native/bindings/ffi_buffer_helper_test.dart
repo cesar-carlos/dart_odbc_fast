@@ -1,10 +1,156 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:odbc_fast/infrastructure/native/bindings/ffi_buffer_helper.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('rejects nonpositive budgets and inconsistent success lengths', () {
+    for (final transient in [false, true]) {
+      expect(
+        callWithBuffer(
+          (_, __, ___) => fail('invalid size'),
+          initialSize: 0,
+          preferTransient: transient,
+        ),
+        isNull,
+      );
+      expect(
+        callWithBuffer(
+          (_, size, written) {
+            written.value = size + 1;
+            return 0;
+          },
+          initialSize: 8,
+          preferTransient: transient,
+        ),
+        isNull,
+      );
+    }
+    expect(
+      streamCallWithBuffer(
+        (_, __, ___, ____) => fail('invalid limit'),
+        maxSize: 0,
+      ),
+      isNull,
+    );
+    expect(
+      streamCallWithBuffer(
+        (_, size, written, more) {
+          written.value = size + 1;
+          return 0;
+        },
+        initialSize: 8,
+      ),
+      isNull,
+    );
+  });
+
+  test('reentrant transient calls preserve the outer count and stream flag',
+      () {
+    final payload = callWithBuffer(
+      (buf, size, written) {
+        buf.value = 45;
+        written.value = 1;
+        final nested = callWithBuffer((_, __, ___) => 0, preferTransient: true);
+        expect(nested, isEmpty);
+        return 0;
+      },
+      preferTransient: true,
+    );
+    expect(payload, [45]);
+
+    final stream = streamCallWithBuffer((buf, size, written, more) {
+      buf.value = 46;
+      written.value = 1;
+      more.value = 1;
+      final nested = streamCallWithBuffer((_, __, ___, ____) => -1);
+      expect(nested, isNull);
+      return 0;
+    });
+    expect(stream?.data, [46]);
+    expect(stream?.hasMore, isTrue);
+  });
+
+  test('transient callback failures release reusable buffers', () {
+    expect(
+      () => callWithBuffer(
+        (_, __, ___) => throw StateError('abort'),
+        preferTransient: true,
+      ),
+      throwsStateError,
+    );
+    expect(
+      () => streamCallWithBuffer(
+        (_, __, ___, ____) => throw StateError('abort'),
+      ),
+      throwsStateError,
+    );
+    expect(callWithBuffer((_, __, ___) => 0, preferTransient: true), isEmpty);
+    expect(streamCallWithBuffer((_, __, ___, ____) => 0)?.data, isNull);
+  });
+
+  test('materialization respects borrowed, transferred and detached ownership',
+      () {
+    final data = malloc<Uint8>(2)..value = 7;
+    final borrowed = materializeFfiBytes(
+      data,
+      1,
+      transferOwnership: false,
+      allowZeroCopy: true,
+    );
+    data.value = 8;
+    expect(borrowed, [7]);
+    expect(
+      materializeFfiBytes(
+        data,
+        1,
+        transferOwnership: true,
+        allowZeroCopy: false,
+      ),
+      [8],
+    );
+    expect(
+      materializeFfiBytes(
+        malloc<Uint8>(),
+        0,
+        transferOwnership: true,
+        allowZeroCopy: false,
+      ),
+      isEmpty,
+    );
+    final owned = materializeFfiBytes(
+      malloc<Uint8>(zeroCopyResultThresholdBytes),
+      zeroCopyResultThresholdBytes,
+      transferOwnership: true,
+      allowZeroCopy: true,
+    );
+    final payload = detachZeroCopyPayload(owned)!;
+    expect(payload.length, zeroCopyResultThresholdBytes);
+    releaseAdoptedNativePayload(payload);
+  });
+
+  test('crossing zero copy threshold retries only within the limit', () {
+    final sizes = <int>[];
+    final data = callWithBuffer(
+      (buf, size, written) {
+        sizes.add(size);
+        if (size < zeroCopyResultThresholdBytes) {
+          written.value = zeroCopyResultThresholdBytes;
+          return -2;
+        }
+        buf.value = 42;
+        written.value = 1;
+        return 0;
+      },
+      initialSize: 16,
+      maxSize: zeroCopyResultThresholdBytes,
+    );
+    expect(data, [42]);
+    expect(sizes, [16, zeroCopyResultThresholdBytes]);
+  });
+
   test('zero-copy result buffers do not require a native release symbol', () {
     resetZeroCopyResultBufferBindingForTest();
 

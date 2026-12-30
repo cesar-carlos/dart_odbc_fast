@@ -6,7 +6,7 @@ use crate::protocol::param_value::{param_value_to_input_parameter, ParamValue};
 
 use odbc_api::buffers::Indicator;
 use odbc_api::handles::Statement;
-use odbc_api::parameter::InputParameter;
+use odbc_api::parameter::{InputParameter, WithDataType};
 use odbc_api::ParameterCollection;
 use odbc_api::{sys::ParamType, Nullable};
 #[cfg(windows)]
@@ -36,8 +36,19 @@ pub(crate) enum ParamSlot {
     OutI64(Nullable<i64>),
     InOutI32(Nullable<i32>),
     InOutI64(Nullable<i64>),
-    OutText(TextBox),
-    InOutText(TextBox),
+    OutText(WithDataType<TextBox>),
+    InOutText(WithDataType<TextBox>),
+}
+
+// ODBC ColumnSize excludes the NUL, while BufferLength includes it. Inferring
+// the SQL type from all 4001 wide units selects WLONGVARCHAR (SQL Server 8018).
+fn text_binding(buffer: TextBox) -> WithDataType<TextBox> {
+    let length = std::num::NonZeroUsize::new(OUT_TEXT_MAX_CODE_UNITS);
+    #[cfg(windows)]
+    let data_type = odbc_api::DataType::WVarchar { length };
+    #[cfg(not(windows))]
+    let data_type = odbc_api::DataType::Varchar { length };
+    WithDataType::new(buffer, data_type)
 }
 
 /// Empty receive buffer for textual `OUT` (wide or narrow) with a terminating nul.
@@ -145,10 +156,12 @@ pub(crate) fn bound_to_slots_for_driver(
             (ParamDirection::Output, ParamValue::Null) => ParamSlot::OutI32(Nullable::null()),
             (ParamDirection::Output, ParamValue::Integer(_)) => ParamSlot::OutI32(Nullable::null()),
             (ParamDirection::Output, ParamValue::BigInt(_)) => ParamSlot::OutI64(Nullable::null()),
-            (ParamDirection::Output, ParamValue::String(_)) => ParamSlot::OutText(out_text_shell()),
+            (ParamDirection::Output, ParamValue::String(_)) => {
+                ParamSlot::OutText(text_binding(out_text_shell()))
+            }
             (ParamDirection::Output, ParamValue::Decimal(d)) => {
                 let _ = decimal_payload(d)?;
-                ParamSlot::OutText(out_text_shell())
+                ParamSlot::OutText(text_binding(out_text_shell()))
             }
             (ParamDirection::InOut, ParamValue::Integer(n)) => {
                 ParamSlot::InOutI32(Nullable::new(*n))
@@ -157,10 +170,10 @@ pub(crate) fn bound_to_slots_for_driver(
                 ParamSlot::InOutI64(Nullable::new(*n))
             }
             (ParamDirection::InOut, ParamValue::String(s)) => {
-                ParamSlot::InOutText(inout_text_from_str(s)?)
+                ParamSlot::InOutText(text_binding(inout_text_from_str(s)?))
             }
             (ParamDirection::InOut, ParamValue::Decimal(d)) => {
-                ParamSlot::InOutText(inout_text_from_str(decimal_payload(d)?)?)
+                ParamSlot::InOutText(text_binding(inout_text_from_str(decimal_payload(d)?)?))
             }
             (ParamDirection::InOut, ParamValue::Null) => {
                 return Err(validation_directed(
@@ -225,7 +238,7 @@ impl OutputAwareParams {
                     );
                 }
                 ParamSlot::OutText(t) | ParamSlot::InOutText(t) => {
-                    v.push(textbox_to_output_param(t));
+                    v.push(textbox_to_output_param(&t.value));
                 }
             }
         }
@@ -323,6 +336,22 @@ mod tests {
         assert_eq!(text.data_type(), DataType::WVarchar { length: None });
         assert_eq!(bytes.buffer_length(), 8001);
         assert_eq!(text.buffer_length(), 8002);
+    }
+
+    #[test]
+    fn text_binding_excludes_terminator_without_truncating_full_input() {
+        let full = "a".repeat(OUT_TEXT_MAX_CODE_UNITS);
+        let binding = text_binding(inout_text_from_str(&full).unwrap());
+        let length = std::num::NonZeroUsize::new(OUT_TEXT_MAX_CODE_UNITS);
+        #[cfg(windows)]
+        assert_eq!(binding.data_type, odbc_api::DataType::WVarchar { length });
+        #[cfg(not(windows))]
+        assert_eq!(binding.data_type, odbc_api::DataType::Varchar { length });
+        assert_eq!(
+            textbox_to_output_param(&binding.value),
+            ParamValue::String(full.clone())
+        );
+        assert!(inout_text_from_str(&(full + "a")).is_err());
     }
 
     fn bp(dir: ParamDirection, v: ParamValue) -> BoundParam {

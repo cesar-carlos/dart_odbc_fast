@@ -31,37 +31,125 @@ impl Returnable for SqlServerPlugin {
             .collect::<Result<Vec<_>>>()?
             .join(", ");
 
-        // Insert OUTPUT before VALUES/SELECT/WHERE depending on the statement.
-        // For INSERT INTO t (...) VALUES (...) — OUTPUT goes between (...) and VALUES.
-        let trimmed = sql.trim_end_matches(';').trim_end();
-        let upper = trimmed.to_ascii_uppercase();
-
-        if let Some(values_pos) = upper.rfind(" VALUES") {
-            let (head, tail) = trimmed.split_at(values_pos);
-            return Ok(format!("{head} OUTPUT {cols}{tail}"));
+        if cols.is_empty() {
+            return Err(crate::error::OdbcError::ValidationError(
+                "OUTPUT requires at least one column".into(),
+            ));
         }
-        if let Some(select_pos) = upper.rfind(" SELECT") {
-            let (head, tail) = trimmed.split_at(select_pos);
-            return Ok(format!("{head} OUTPUT {cols}{tail}"));
-        }
-        if let Some(set_pos) = upper.find(" SET") {
-            // UPDATE t SET ... WHERE ... -> UPDATE t SET ... OUTPUT INSERTED.* WHERE ...
-            // Place OUTPUT after the SET clause's value list. Conservative: after WHERE.
-            if let Some(where_pos) = upper[set_pos..].find(" WHERE") {
-                let abs_where = set_pos + where_pos;
-                let (head, tail) = trimmed.split_at(abs_where);
-                return Ok(format!("{head} OUTPUT {cols}{tail}"));
-            }
-            return Ok(format!("{trimmed} OUTPUT {cols}"));
-        }
-        if upper.starts_with("DELETE") {
-            // DELETE FROM t WHERE ... -> DELETE FROM t OUTPUT DELETED.* WHERE ...
-            if let Some(where_pos) = upper.find(" WHERE") {
-                let (head, tail) = trimmed.split_at(where_pos);
-                return Ok(format!("{head} OUTPUT {cols}{tail}"));
-            }
-            return Ok(format!("{trimmed} OUTPUT {cols}"));
-        }
-        Ok(format!("{trimmed} OUTPUT {cols}"))
+        let sql = sql.trim_end().trim_end_matches(';').trim_end();
+        let (head, tail) = sql.split_at(output_position(sql, verb));
+        let space = if tail.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+            " "
+        } else {
+            ""
+        };
+        Ok(format!("{head} OUTPUT {cols}{space}{tail}"))
     }
+}
+
+// Return the end of the preceding token, keeping whitespace and comments
+// with the following clause. Only outer T-SQL tokens can start a clause.
+fn output_position(sql: &str, verb: DmlVerb) -> usize {
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    let mut end = 0;
+    let mut depth = 0usize;
+    let mut delete_target = false;
+    while i < bytes.len() {
+        let start = i;
+        match bytes[i] {
+            b if b.is_ascii_whitespace() => {
+                i += 1;
+                continue;
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                i += 2;
+                while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n') {
+                    i += 1;
+                }
+                continue;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                let mut nesting = 1;
+                while nesting > 0 && i < bytes.len() {
+                    match bytes.get(i..i + 2) {
+                        Some(b"/*") => {
+                            nesting += 1;
+                            i += 2;
+                        }
+                        Some(b"*/") => {
+                            nesting -= 1;
+                            i += 2;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                continue;
+            }
+            b'\'' | b'"' | b'[' => {
+                let close = if bytes[i] == b'[' { b']' } else { bytes[i] };
+                i += 1;
+                while i < bytes.len() {
+                    i += 1;
+                    if bytes[i - 1] == close {
+                        if bytes.get(i) != Some(&close) {
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                if depth == 0 {
+                    delete_target = true;
+                }
+            }
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b';' if depth == 0 && end != 0 => break,
+            _ => {
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_alphanumeric()
+                        || matches!(bytes[i], b'_' | b'@' | b'#' | b'$' | 128..=255))
+                {
+                    i += 1;
+                }
+                if i == start {
+                    i += 1;
+                }
+                if depth == 0 {
+                    let word = sql[start..i].to_ascii_uppercase();
+                    let boundary = match verb {
+                        DmlVerb::Insert => matches!(
+                            word.as_str(),
+                            "DEFAULT" | "VALUES" | "SELECT" | "EXEC" | "EXECUTE"
+                        ),
+                        DmlVerb::Update => matches!(word.as_str(), "FROM" | "WHERE" | "OPTION"),
+                        DmlVerb::Delete => match word.as_str() {
+                            "WHERE" | "OPTION" => true,
+                            "FROM" => delete_target,
+                            "DELETE" | "TOP" | "PERCENT" => {
+                                delete_target = false;
+                                false
+                            }
+                            _ => {
+                                delete_target = true;
+                                false
+                            }
+                        },
+                    };
+                    if boundary {
+                        break;
+                    }
+                }
+            }
+        }
+        end = i;
+    }
+    end
 }

@@ -99,6 +99,7 @@ StreamBufferFetchResult? streamCallWithBuffer(
 }) {
   final limit = maxSize ?? maxBufferSize;
   final size = initialSize ?? initialBufferSize;
+  if (size <= 0 || limit <= 0) return null;
   final zeroCopy = allowZeroCopy ?? isZeroCopyResultBufferAvailable;
   return _streamCallWithTransientBuffer(
     fn,
@@ -116,53 +117,65 @@ StreamBufferFetchResult? _streamCallWithTransientBuffer(
 }) {
   final outWritten = _streamStatusOutWritten;
   final hasMore = _streamStatusHasMore;
-  var size = initialSize <= limit ? initialSize : limit;
-  while (size <= limit) {
-    final buf = _transientPool.acquire(size);
-    outWritten.value = 0;
-    hasMore.value = 0;
-    try {
-      final code = fn(buf, size, outWritten, hasMore);
-      if (code == 0) {
-        final n = outWritten.value;
-        final more = hasMore.value != 0;
-        final Uint8List? data;
-        if (n > 0) {
-          data = _materializePooledBytes(
-            buf,
-            size,
-            n,
-            allowZeroCopy: allowZeroCopy,
-          );
-        } else {
-          _transientPool.release(buf, size);
-          data = null;
+  // Nested callbacks reuse these per-isolate output slots.
+  final previousCount = outWritten.value;
+  final previousMore = hasMore.value;
+  try {
+    var size = initialSize <= limit ? initialSize : limit;
+    while (size <= limit) {
+      final buf = _transientPool.acquire(size);
+      outWritten.value = 0;
+      hasMore.value = 0;
+      try {
+        final code = fn(buf, size, outWritten, hasMore);
+        if (code == 0) {
+          final n = outWritten.value;
+          if (n > size) {
+            _transientPool.release(buf, size);
+            return null;
+          }
+          final more = hasMore.value != 0;
+          final Uint8List? data;
+          if (n > 0) {
+            data = _materializePooledBytes(
+              buf,
+              size,
+              n,
+              allowZeroCopy: allowZeroCopy,
+            );
+          } else {
+            _transientPool.release(buf, size);
+            data = null;
+          }
+          return StreamBufferFetchResult(data: data, hasMore: more);
         }
-        return StreamBufferFetchResult(data: data, hasMore: more);
-      }
-      if (code == -2) {
-        final requested = outWritten.value;
+        if (code == -2) {
+          final requested = outWritten.value;
+          _transientPool.release(buf, size);
+          size = requested > size ? requested : size * 2;
+          continue;
+        }
         _transientPool.release(buf, size);
-        size = requested > size ? requested : size * 2;
-        continue;
+        return null;
+      } on Object {
+        _transientPool.release(buf, size);
+        rethrow;
       }
-      _transientPool.release(buf, size);
-      return null;
-    } on Object {
-      _transientPool.release(buf, size);
-      rethrow;
     }
+    return null;
+  } finally {
+    outWritten.value = previousCount;
+    hasMore.value = previousMore;
   }
-  return null;
 }
 
 /// Reused per-isolate status pointers for stream fetches (data buffer stays
 /// transient for zero-copy).
-final ffi.Pointer<ffi.Uint32> _streamStatusOutWritten = malloc<ffi.Uint32>();
-final ffi.Pointer<ffi.Uint8> _streamStatusHasMore = malloc<ffi.Uint8>();
+final ffi.Pointer<ffi.Uint32> _streamStatusOutWritten = calloc<ffi.Uint32>();
+final ffi.Pointer<ffi.Uint8> _streamStatusHasMore = calloc<ffi.Uint8>();
 
 /// Reused per-isolate `outWritten` for transient query buffers.
-final ffi.Pointer<ffi.Uint32> _transientOutWritten = malloc<ffi.Uint32>();
+final ffi.Pointer<ffi.Uint32> _transientOutWritten = calloc<ffi.Uint32>();
 
 /// Materializes FFI bytes using the same zero-copy policy as [callWithBuffer].
 Uint8List materializeFfiBytes(
@@ -200,6 +213,7 @@ Uint8List? callWithBuffer(
 }) {
   final limit = maxSize ?? maxBufferSize;
   final size = initialSize ?? initialBufferSize;
+  if (size <= 0 || limit <= 0) return null;
   final zeroCopy = allowZeroCopy ?? isZeroCopyResultBufferAvailable;
   // Prefer transient when the caller opts in or the seed is already at/above
   // the zero-copy floor (32 KiB). Mid-size frames (32–256 KiB) skip the scratch
@@ -244,34 +258,43 @@ Uint8List? _callWithTransientBuffer(
   // initialSize still enter the loop instead of skipping it entirely.
   var size = initialSize <= limit ? initialSize : limit;
   final outWritten = _transientOutWritten;
-  while (size <= limit) {
-    final buf = _transientPool.acquire(size);
-    outWritten.value = 0;
-    try {
-      final code = fn(buf, size, outWritten);
-      if (code == 0) {
-        final n = outWritten.value;
-        return _materializePooledBytes(
-          buf,
-          size,
-          n,
-          allowZeroCopy: allowZeroCopy,
-        );
-      }
-      if (code == -2) {
-        final requested = outWritten.value;
+  final previousCount = outWritten.value;
+  try {
+    while (size <= limit) {
+      final buf = _transientPool.acquire(size);
+      outWritten.value = 0;
+      try {
+        final code = fn(buf, size, outWritten);
+        if (code == 0) {
+          final n = outWritten.value;
+          if (n > size) {
+            _transientPool.release(buf, size);
+            return null;
+          }
+          return _materializePooledBytes(
+            buf,
+            size,
+            n,
+            allowZeroCopy: allowZeroCopy,
+          );
+        }
+        if (code == -2) {
+          final requested = outWritten.value;
+          _transientPool.release(buf, size);
+          size = requested > size ? requested : size * 2;
+          continue;
+        }
         _transientPool.release(buf, size);
-        size = requested > size ? requested : size * 2;
-        continue;
+        return null;
+      } on Object {
+        _transientPool.release(buf, size);
+        rethrow;
       }
-      _transientPool.release(buf, size);
-      return null;
-    } on Object {
-      _transientPool.release(buf, size);
-      rethrow;
     }
+    return null;
+  } finally {
+    outWritten.value = previousCount;
   }
-  return null;
 }
 
 Uint8List _materializePooledBytes(
@@ -414,6 +437,7 @@ final class _ReusableFfiScratch {
       final code = fn(_buffer, size, _outWritten);
       if (code == 0) {
         final n = _outWritten.value;
+        if (n > size) return null;
         if (n == 0) {
           return Uint8List(0);
         }

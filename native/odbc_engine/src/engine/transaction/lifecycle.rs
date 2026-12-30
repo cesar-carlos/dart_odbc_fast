@@ -441,6 +441,18 @@ mod cleanup_diagnostic_tests {
     use super::*;
 
     #[test]
+    fn begin_cleanup_preserves_error_kind_and_cause() {
+        let append =
+            |error| append_begin_cleanup_failure(error, OdbcError::PoolError("reset".into()));
+        assert!(matches!(append(OdbcError::OdbcApi("driver".into())),
+            OdbcError::OdbcApi(m) if m.contains("driver") && m.contains("reset")));
+        assert!(matches!(append(OdbcError::PoolError("lease".into())),
+            OdbcError::PoolError(m) if m.contains("lease") && m.contains("reset")));
+        assert!(matches!(append(OdbcError::ValidationError("level".into())),
+            OdbcError::ValidationError(m) if m == "level"));
+    }
+
+    #[test]
     fn begin_cleanup_keeps_original_sqlstate_and_native_code() {
         let original = OdbcError::Structured {
             sqlstate: *b"40001",

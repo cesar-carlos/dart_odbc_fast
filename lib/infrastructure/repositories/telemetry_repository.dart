@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' show Random, min;
 
@@ -54,7 +55,7 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
   /// [maxRetries] specifies the maximum number of retry attempts for exports.
   /// [retryBaseDelay] is the initial delay before first retry.
   /// [retryMaxDelay] is the maximum delay between retries.
-  /// [fallbackExporter] optional exporter to use when OTLP fails.
+  /// Set [fallbackExporter] to switch exporters after repeated failures.
   TelemetryRepositoryImpl(
     this._ffi, {
     int batchSize = 100,
@@ -71,7 +72,7 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
           baseDelay: retryBaseDelay,
           maxDelay: retryMaxDelay,
         ) {
-    _buffer.onFlush = _exportBatch;
+    _buffer.onFlush = () => unawaited(_flushInBackground());
   }
 
   final TelemetryNativeClient _ffi;
@@ -109,7 +110,7 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
   ///
   /// Returns true if failures exceed threshold in time window.
   bool _shouldTriggerFallback() {
-    if (_currentExporter is ConsoleExporter) {
+    if (_currentExporter != null && _currentExporter == fallbackExporter) {
       return false; // Already using fallback
     }
 
@@ -141,44 +142,126 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
         ),
       );
 
-    // Auto-switch to fallback if threshold exceeded
+    // Keep at most one threshold of diagnostics during a prolonged outage.
+    if (_recentFailures.length > consecutiveFailureThreshold) {
+      _recentFailures.removeAt(0);
+    }
     if (_shouldTriggerFallback() && fallbackExporter != null) {
       _updateExporterIfNeeded(fallbackExporter);
     }
   }
 
-  /// Exports a batch of telemetry data using the current exporter.
-  ///
-  /// Handles errors gracefully without throwing exceptions.
-  /// Records failures to track for automatic fallback decisions.
-  void _exportBatch() {
-    if (_isFlushing) {
-      return;
+  Future<ResultDart<void, TelemetryException>>? _activeFlush;
+  TelemetryException? _backgroundFailure;
+  static final _exportZone = Object();
+
+  Future<void> _flushInBackground() async {
+    final result = await _exportBatch();
+    _backgroundFailure ??= result.exceptionOrNull();
+  }
+
+  Future<ResultDart<void, TelemetryException>> _exportBatch() {
+    // Avoid a deadlock when an exporter calls flush on its own repository.
+    if (Zone.current[_exportZone] == this) {
+      return Future.value(const Success(unit));
+    }
+    // Register the future before the exporter runs, even for an empty batch.
+    return _activeFlush ??= Future.microtask(
+      () => runZoned(_drain, zoneValues: {_exportZone: this}),
+    );
+  }
+
+  Future<ResultDart<void, TelemetryException>> _drain() async {
+    TelemetryException? firstError;
+    Future<void> deliver(
+      String operation,
+      int Function() native,
+      Future<ResultDart<void, Exception>> Function(TelemetryExporter) send,
+    ) async {
+      final exporter = _currentExporter;
+      try {
+        if (exporter == null) {
+          await _retry.execute(() => _checkNative(native(), operation));
+        } else {
+          final result = await send(exporter);
+          final failure = result.exceptionOrNull();
+          if (failure != null) throw failure;
+        }
+      } on Object catch (error, stack) {
+        final failure = error is TelemetryException
+            ? error
+            : TelemetryExportException(
+                message: '$operation failed: $error',
+                stackTrace: stack,
+              );
+        _recordFailure(failure);
+        firstError ??= failure;
+      }
     }
 
-    _isFlushing = true;
+    // Drain snapshots in order. A retry never re-enqueues successful items.
     try {
-      final batch = _buffer.flush();
-      final exporter = _currentExporter;
-      if (exporter != null && !batch.isEmpty) {
-        batch.traces.forEach(exporter.exportTrace);
-        batch.spans.forEach(exporter.exportSpan);
-        batch.metrics.forEach(exporter.exportMetric);
-        batch.events.forEach(exporter.exportEvent);
+      while (_buffer.size > 0) {
+        final batch = _buffer.flush();
+        for (final trace in batch.traces) {
+          await deliver(
+            'exportTrace',
+            () => _ffi.exportTrace(_serializeTrace(trace)),
+            (e) => e.exportTrace(trace),
+          );
+        }
+        for (final span in batch.spans) {
+          await deliver(
+            'exportSpan',
+            () => _ffi.exportSpan(_serializeSpan(span)),
+            (e) => e.exportSpan(span),
+          );
+        }
+        for (final metric in batch.metrics) {
+          await deliver(
+            'exportMetric',
+            () => _ffi.exportMetric(
+              jsonEncode({
+                'name': metric.name,
+                'timestamp': metric.timestamp.toIso8601String(),
+                'value': metric.value,
+                'unit': metric.unit,
+                'attributes': metric.attributes,
+              }),
+            ),
+            (e) => e.exportMetric(metric),
+          );
+        }
+        for (final event in batch.events) {
+          await deliver(
+            'exportEvent',
+            () => _ffi.exportEvent(
+              jsonEncode({
+                'name': event.name,
+                'timestamp': event.timestamp.toIso8601String(),
+                'severity': event.severity.name,
+                'message': event.message,
+                'context': event.context,
+              }),
+            ),
+            (e) => e.exportEvent(event),
+          );
+        }
       }
-    } on Exception catch (e) {
-      _recordFailure(
-        e is TelemetryException
-            ? e
-            : TelemetryException.now(
-                message: e.toString(),
-                code: 'EXPORT_BATCH',
-              ),
-      );
-      _updateExporterIfNeeded(fallbackExporter);
     } finally {
-      _isFlushing = false;
+      // No asynchronous gap between observing an empty queue and releasing it.
+      _activeFlush = null;
     }
+    final error = firstError;
+    return error == null ? const Success(unit) : Failure(error);
+  }
+
+  void _checkNative(int status, String operation) {
+    if (status == 1) return;
+    final reason = _ffi.getLastErrorMessage();
+    throw TelemetryExportException(
+      message: '$operation failed ($status): $reason',
+    );
   }
 
   String _serializeTrace(Trace trace) {
@@ -205,13 +288,11 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
     return jsonEncode(map);
   }
 
-  bool _isFlushing = false;
-
   Future<ResultDart<void, TelemetryException>> initialize({
     String otlpEndpoint = 'http://localhost:4318',
   }) async {
     try {
-      final initialized = _ffi.initialize(otlpEndpoint) != 0;
+      final initialized = _ffi.initialize(otlpEndpoint) == 1;
       if (initialized) {
         _isInitialized = true;
         return const Success(unit);
@@ -238,20 +319,8 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
       return;
     }
 
-    try {
-      final shouldFlush = _buffer.addTrace(trace);
-      if (shouldFlush) {
-        _exportBatch();
-      }
-    } on Exception catch (e) {
-      _recordFailure(
-        e is TelemetryException
-            ? e
-            : TelemetryException.now(
-                message: e.toString(),
-                code: 'EXPORT_TRACE',
-              ),
-      );
+    if (_buffer.addTrace(trace)) {
+      await _flushInBackground();
     }
   }
 
@@ -266,16 +335,8 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
       );
     }
 
-    return _retry.execute(
-      () async {
-        final shouldFlush = _buffer.addSpan(span);
-        if (shouldFlush) {
-          _exportBatch();
-        }
-        return const Success(unit);
-      },
-      operationName: 'exportSpan',
-    );
+    if (_buffer.addSpan(span)) return _exportBatch();
+    return const Success(unit);
   }
 
   @override
@@ -291,16 +352,8 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
       );
     }
 
-    return _retry.execute(
-      () async {
-        final shouldFlush = _buffer.addMetric(metric);
-        if (shouldFlush) {
-          _exportBatch();
-        }
-        return const Success(unit);
-      },
-      operationName: 'exportMetric',
-    );
+    if (_buffer.addMetric(metric)) return _exportBatch();
+    return const Success(unit);
   }
 
   @override
@@ -316,16 +369,8 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
       );
     }
 
-    return _retry.execute(
-      () async {
-        final shouldFlush = _buffer.addEvent(event);
-        if (shouldFlush) {
-          _exportBatch();
-        }
-        return const Success(unit);
-      },
-      operationName: 'exportEvent',
-    );
+    if (_buffer.addEvent(event)) return _exportBatch();
+    return const Success(unit);
   }
 
   @override
@@ -352,12 +397,12 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
         attributes: attributes,
       );
       final traceJson = _serializeTrace(updatedTrace);
-      _ffi.exportTrace(traceJson);
+      _checkNative(_ffi.exportTrace(traceJson), 'updateTrace');
       return const Success(unit);
-    } on Exception {
+    } on Exception catch (error) {
       return Failure(
         TelemetryException(
-          message: 'Failed to update trace: $traceId',
+          message: 'Failed to update trace: $traceId ($error)',
           code: 'UPDATE_TRACE_FAILED',
         ),
       );
@@ -390,12 +435,12 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
         attributes: attributes,
       );
       final spanJson = _serializeSpan(updatedSpan);
-      _ffi.exportTrace(spanJson);
+      _checkNative(_ffi.exportSpan(spanJson), 'updateSpan');
       return const Success(unit);
-    } on Exception {
+    } on Exception catch (error) {
       return Failure(
         TelemetryException(
-          message: 'Failed to update span: $spanId',
+          message: 'Failed to update span: $spanId ($error)',
           code: 'UPDATE_SPAN_FAILED',
         ),
       );
@@ -413,17 +458,14 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
       );
     }
 
-    try {
-      _exportBatch();
-      return const Success(unit);
-    } on Exception catch (e) {
-      return Failure(
-        TelemetryException(
-          message: 'Failed to flush telemetry buffer: $e',
-          code: 'FLUSH_FAILED',
-        ),
-      );
-    }
+    return _flushPending();
+  }
+
+  Future<ResultDart<void, TelemetryException>> _flushPending() async {
+    final result = await _exportBatch();
+    final error = _backgroundFailure;
+    _backgroundFailure = null;
+    return error == null ? result : Failure(error);
   }
 
   @override
@@ -431,18 +473,13 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
     if (!_isInitialized) {
       return const Success(unit);
     }
-
+    _isInitialized = false;
+    _buffer.stopPeriodicFlush();
+    final result = await _flushPending();
+    _buffer.dispose();
     try {
-      if (_buffer.size > 0) {
-        _exportBatch();
-      }
-
-      _buffer.dispose();
-
-      _ffi.shutdown();
-
-      _isInitialized = false;
-      return const Success(unit);
+      _checkNative(_ffi.shutdown(), 'shutdown');
+      return result;
     } on Exception catch (e) {
       return Failure(
         TelemetryShutdownException(
@@ -453,50 +490,9 @@ class TelemetryRepositoryImpl implements ITelemetryRepository {
   }
 }
 
-/// Internal retry helper for telemetry operations.
-///
-/// Wraps the ResultDart retry helper to work with TelemetryException.
+/// Retry individual native deliveries, never a buffer insertion or whole batch.
 class _RetryHelper {
   _RetryHelper({
-    required int maxRetries,
-    required Duration baseDelay,
-    required Duration maxDelay,
-  }) : _retry = _RetryHelperImpl(
-          maxRetries: maxRetries,
-          baseDelay: baseDelay,
-          maxDelay: maxDelay,
-        );
-
-  final _RetryHelperImpl _retry;
-
-  /// Executes [operation] with retry logic.
-  Future<ResultDart<void, TelemetryException>> execute(
-    Future<ResultDart<void, TelemetryException>> Function() operation, {
-    String? operationName,
-  }) async {
-    final result = await _retry.execute(
-      () => operation(),
-      operationName: operationName,
-    );
-
-    return result.fold(
-      (_) => const Success(unit),
-      (e) => Failure(
-        e is TelemetryException
-            ? e
-            : TelemetryException(
-                message: e.toString(),
-                code: 'RETRY_WRAP_ERROR',
-                stackTrace: e,
-              ),
-      ),
-    );
-  }
-}
-
-/// Internal implementation of retry helper with exponential backoff.
-class _RetryHelperImpl {
-  _RetryHelperImpl({
     required int maxRetries,
     required Duration baseDelay,
     required Duration maxDelay,
@@ -509,53 +505,22 @@ class _RetryHelperImpl {
   final Duration _maxDelay;
   final Random _random = Random.secure();
 
-  /// Executes [operation] with retry logic.
-  Future<ResultDart<void, Exception>> execute(
-    Future<ResultDart<void, Exception>> Function() operation, {
-    String? operationName,
-  }) async {
-    Exception? lastException;
-    StackTrace? lastStackTrace;
-
-    for (var attempt = 0; attempt <= _maxRetries; attempt++) {
+  Future<void> execute(void Function() operation) async {
+    for (var attempt = 0;; attempt++) {
       try {
-        final result = await operation();
-
-        if (result.isSuccess()) {
-          return result;
+        operation();
+        return;
+      } on Exception catch (error, stack) {
+        if (attempt >= _maxRetries) {
+          throw TelemetryExportException(
+            message: 'Export failed after $attempt retries: $error',
+            attemptNumber: attempt,
+            stackTrace: stack,
+          );
         }
-
-        final failure = result.exceptionOrNull();
-        if (failure == null || !_isRetryable(failure)) {
-          return result;
-        }
-
-        lastException = failure;
-
-        if (attempt < _maxRetries) {
-          final delay = _calculateDelay(attempt);
-          await Future<void>.delayed(delay);
-        }
-      } on Exception catch (e, st) {
-        lastException = e;
-        lastStackTrace = st;
-        if (attempt < _maxRetries) {
-          final delay = _calculateDelay(attempt);
-          await Future<void>.delayed(delay);
-        }
+        await Future<void>.delayed(_calculateDelay(attempt));
       }
     }
-
-    // All retries exhausted
-    final msg = 'Operation ${operationName ?? ''} failed after '
-        '$_maxRetries retries';
-    return Failure(
-      TelemetryExportException(
-        message: msg,
-        attemptNumber: _maxRetries,
-        stackTrace: lastStackTrace ?? lastException,
-      ),
-    );
   }
 
   /// Calculates delay for given attempt using exponential backoff with jitter.
@@ -573,12 +538,5 @@ class _RetryHelperImpl {
         (cappedDelay + jitter).clamp(0, _maxDelay.inMilliseconds);
 
     return Duration(milliseconds: finalDelay.toInt());
-  }
-
-  /// Determines if an exception is retryable.
-  bool _isRetryable(Exception exception) {
-    // Retry all exceptions by default
-    // Could be extended to check specific types/messages
-    return true;
   }
 }

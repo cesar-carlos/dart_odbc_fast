@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:odbc_fast/domain/errors/telemetry_error.dart';
 import 'package:odbc_fast/domain/telemetry/entities.dart';
 import 'package:odbc_fast/infrastructure/native/bindings/opentelemetry_ffi.dart';
@@ -8,6 +11,161 @@ import 'package:test/test.dart';
 
 void main() {
   group('TelemetryRepositoryImpl', () {
+    test('repeated outages preserve the first error until reported', () async {
+      final client = _FakeTelemetryNativeClient()..results.addAll([2, 3, 4, 1]);
+      final repo = TelemetryRepositoryImpl(client, batchSize: 1, maxRetries: 0)
+        ..consecutiveFailureThreshold = 2;
+      await repo.initialize();
+      for (var i = 0; i < 3; i++) {
+        await repo.exportTrace(_trace());
+      }
+      final error = (await repo.flush()).exceptionOrNull();
+      expect(error?.message, contains('exportTrace failed (2)'));
+      expect((await repo.exportMetric(_metric())).isSuccess(), isTrue);
+      expect((await repo.shutdown()).isSuccess(), isTrue);
+      expect(client.exportedTraces, hasLength(4));
+    });
+
+    test('an empty flush cannot swallow a concurrent full batch', () async {
+      final client = _FakeTelemetryNativeClient();
+      final repo = TelemetryRepositoryImpl(client, batchSize: 1);
+      await repo.initialize();
+      final pending = repo.flush();
+      await repo.exportSpan(_span());
+      await pending;
+      expect(client.exportedTraces, hasLength(1));
+      await repo.shutdown();
+    });
+
+    test('one in-flight flush drains arrivals without duplicating exports',
+        () async {
+      final client = _FakeTelemetryNativeClient();
+      final exporter = _DelayedExporter();
+      final repo = TelemetryRepositoryImpl(client, batchSize: 1)
+        ..setFallbackExporter(exporter);
+      await repo.initialize();
+      final first = repo.exportSpan(_span());
+      final second = repo.exportMetric(_metric());
+      final pending = repo.flush();
+      exporter.done.complete(const Success(unit));
+      expect((await first).isSuccess(), isTrue);
+      expect((await second).isSuccess(), isTrue);
+      expect((await pending).isSuccess(), isTrue);
+      expect(exporter.metrics, hasLength(1));
+      await repo.shutdown();
+    });
+
+    test('reports background failure and switches after the threshold',
+        () async {
+      final client = _FakeTelemetryNativeClient()..results.add(2);
+      final fallback = _RecordingConsoleExporter();
+      final repo = TelemetryRepositoryImpl(client, batchSize: 1, maxRetries: 0)
+        ..consecutiveFailureThreshold = 1
+        ..fallbackExporter = fallback;
+      await repo.initialize();
+      await repo.exportTrace(_trace());
+      await repo.exportMetric(_metric());
+      expect(fallback.metrics, hasLength(1));
+      expect(client.exportedTraces, hasLength(1));
+      expect(
+        (await repo.flush()).exceptionOrNull(),
+        isA<TelemetryExportException>(),
+      );
+      expect((await repo.flush()).isSuccess(), isTrue);
+      await repo.shutdown();
+    });
+
+    test('transient failure recovers without repeating the batch', () async {
+      final client = _FakeTelemetryNativeClient()..results.addAll([2, 1]);
+      final repo = TelemetryRepositoryImpl(
+        client,
+        batchSize: 1,
+        maxRetries: 1,
+        retryBaseDelay: Duration.zero,
+      );
+      await repo.initialize();
+      expect((await repo.exportSpan(_span())).isSuccess(), isTrue);
+      expect(client.exportedTraces, hasLength(2));
+      expect(client.exportedTraces.first, client.exportedTraces.last);
+      await repo.shutdown();
+    });
+
+    test('flush delivers every buffered item once without a fallback',
+        () async {
+      final client = _FakeTelemetryNativeClient();
+      final repo = TelemetryRepositoryImpl(client);
+      await repo.initialize();
+      await repo.exportTrace(_trace());
+      await repo.exportSpan(_span());
+      await repo.exportEvent(_event());
+      await repo.exportMetric(_metric());
+      expect(client.exportedTraces, isEmpty);
+      expect((await repo.flush()).isSuccess(), isTrue);
+      await repo.shutdown();
+      final records = client.exportedTraces
+          .map((e) => jsonDecode(e) as Map<String, dynamic>)
+          .toList();
+      expect(
+        records.map((r) => r['name']),
+        ['query', 'execute', 'query.count', 'query.failed'],
+      );
+      expect(records[2]['value'], 1);
+      expect(records[3]['severity'], 'error');
+    });
+
+    test('retries only failed items and reports the last native diagnostic',
+        () async {
+      final client = _FakeTelemetryNativeClient()..results.addAll([1, 2, 2, 1]);
+      final repo = TelemetryRepositoryImpl(
+        client,
+        maxRetries: 1,
+        retryBaseDelay: Duration.zero,
+      );
+      await repo.initialize();
+      await repo.exportTrace(_trace());
+      await repo.exportSpan(_span());
+      await repo.exportMetric(_metric());
+      final error = (await repo.flush()).exceptionOrNull();
+      expect(error, isA<TelemetryExportException>());
+      expect(error?.message, contains('collector unavailable'));
+      expect(client.exportedTraces, hasLength(4));
+      expect(client.exportedTraces[1], client.exportedTraces[2]);
+      expect(client.exportedTraces.last, contains('query.count'));
+      await repo.shutdown();
+    });
+
+    test('shutdown awaits errors and closes the native client', () async {
+      final client = _FakeTelemetryNativeClient();
+      final exporter = _DelayedExporter();
+      final repo = TelemetryRepositoryImpl(client)
+        ..setFallbackExporter(exporter);
+      await repo.initialize();
+      await repo.exportSpan(_span());
+      final pending = repo.shutdown();
+      await Future<void>.delayed(Duration.zero);
+      expect(client.shutdownCalls, 0);
+      exporter.done.complete(Failure(Exception('async failure')));
+      expect(
+        (await pending).exceptionOrNull()?.message,
+        contains('async failure'),
+      );
+      expect(client.shutdownCalls, 1);
+    });
+
+    test('native failure codes must not be mistaken for successful updates',
+        () async {
+      final client = _FakeTelemetryNativeClient()..results.addAll([2, 0]);
+      final repo = TelemetryRepositoryImpl(client);
+      await repo.initialize();
+      final trace =
+          await repo.updateTrace(traceId: 't', endTime: DateTime.utc(2026));
+      final span =
+          await repo.updateSpan(spanId: 's', endTime: DateTime.utc(2026));
+      expect(trace.exceptionOrNull()?.code, 'UPDATE_TRACE_FAILED');
+      expect(span.exceptionOrNull()?.code, 'UPDATE_SPAN_FAILED');
+      await repo.shutdown();
+    });
+
     test('initialize returns success when native client initializes', () async {
       final fake = _FakeTelemetryNativeClient();
       final repository = TelemetryRepositoryImpl(fake);
@@ -395,6 +553,7 @@ class _FakeTelemetryNativeClient implements TelemetryNativeClient {
   final int initializeResult;
   final List<String> initializeCalls = [];
   final List<String> exportedTraces = [];
+  final results = <int>[];
   int shutdownCalls = 0;
   Exception? throwOnExportTrace;
   Exception? throwOnInit;
@@ -417,7 +576,7 @@ class _FakeTelemetryNativeClient implements TelemetryNativeClient {
       throw exception;
     }
     exportedTraces.add(traceJson);
-    return 1;
+    return results.isEmpty ? 1 : results.removeAt(0);
   }
 
   @override
@@ -452,7 +611,13 @@ class _FakeTelemetryNativeClient implements TelemetryNativeClient {
   }
 
   @override
-  String getLastErrorMessage() => '';
+  String getLastErrorMessage() => 'collector unavailable';
+}
+
+class _DelayedExporter extends _RecordingConsoleExporter {
+  final done = Completer<ResultDart<void, Exception>>();
+  @override
+  Future<ResultDart<void, Exception>> exportSpan(Span span) => done.future;
 }
 
 class _SyncThrowingConsoleExporter extends ConsoleExporter {

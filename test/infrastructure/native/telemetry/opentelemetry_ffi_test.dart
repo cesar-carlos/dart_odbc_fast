@@ -1,7 +1,31 @@
+import 'dart:convert';
+
 import 'package:odbc_fast/infrastructure/native/bindings/opentelemetry_ffi.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('invalid update attributes are rejected before calling the client', () {
+    final client = _CaptureClient();
+    expect(client.updateTrace('t', 'end', '{'), 0);
+    expect(client.records, isEmpty);
+    expect(client.getLastErrorMessage(), contains('Invalid telemetry'));
+  });
+
+  test('updates encode quoted identifiers and preserve structured attributes',
+      () {
+    const id = r'id"with\slash';
+    final client = _CaptureClient()
+      ..updateTrace(id, 'end', '{"count":3}')
+      ..updateSpan(id, 'end', '{"count":3}');
+    for (final (index, key) in ['trace_id', 'span_id'].indexed) {
+      expect(jsonDecode(client.records[index]), {
+        key: id,
+        'end_time': 'end',
+        'attributes': {'count': 3},
+      });
+    }
+  });
+
   group('OpenTelemetryFFI', () {
     late OpenTelemetryFFI ffi;
 
@@ -19,6 +43,19 @@ void main() {
 
     test('should load OpenTelemetry library', () {
       expect(ffi, isNotNull);
+    });
+
+    test('export aliases respect initialization and a closed native exporter',
+        () {
+      expect(() => ffi.exportTraceToString(''), throwsException);
+      expect(ffi.initialize(), 1);
+      expect(ffi.exportTraceToString(''), 1);
+      expect(ffi.exportSpan('{}'), 1);
+      expect(ffi.exportMetric('{}'), 1);
+      expect(ffi.exportEvent('{}'), 1);
+      expect(ffi.flush(), 1);
+      OpenTelemetryFFI().shutdown();
+      expect(ffi.exportEvent('{}'), isNot(1));
     });
 
     test('should initialize OpenTelemetry with default endpoint', () {
@@ -147,4 +184,13 @@ void main() {
       }
     });
   });
+}
+
+class _CaptureClient extends OpenTelemetryFFI {
+  final records = <String>[];
+  @override
+  int exportTrace(String traceJson) {
+    records.add(traceJson);
+    return 1;
+  }
 }

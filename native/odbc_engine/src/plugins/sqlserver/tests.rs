@@ -131,6 +131,87 @@ fn merge_rejects_invalid_conflict_column() {
 }
 
 #[test]
+fn should_position_output_at_the_outer_dml_clause() {
+    let plugin = SqlServerPlugin::new();
+    for (verb, before, after) in [
+        (
+            DmlVerb::Insert,
+            "INSERT INTO t (id)",
+            "SELECT 1 UNION ALL SELECT 2",
+        ),
+        (DmlVerb::Insert, "INSERT INTO t", "DEFAULT VALUES"),
+        (
+            DmlVerb::Insert,
+            ";WITH c AS (SELECT 1 AS id) INSERT INTO t (id)",
+            "SELECT id FROM c",
+        ),
+        (
+            DmlVerb::Insert,
+            "INSERT INTO t (id)",
+            "VALUES ('a VALUES b')",
+        ),
+        (DmlVerb::Insert, "INSERT INTO t", "EXEC dbo.fetch_rows"),
+        (
+            DmlVerb::Update,
+            "UPDATE t SET name = 'a '' WHERE €'",
+            "WHERE id = ?",
+        ),
+        (
+            DmlVerb::Update,
+            "UPDATE t SET id = ( SELECT id FROM s WHERE c = 0)",
+            "FROM t JOIN s ON t.id = s.id",
+        ),
+        (DmlVerb::Delete, "DELETE t", "FROM dbo.t t WHERE t.id = ?"),
+        (DmlVerb::Delete, "DELETE FROM [a]] WHERE b]", "WHERE id = ?"),
+        (
+            DmlVerb::Delete,
+            "DELETE FROM t",
+            "WHERE id IN ( SELECT id FROM s)",
+        ),
+    ] {
+        let prefix = if verb == DmlVerb::Delete {
+            "DELETED"
+        } else {
+            "INSERTED"
+        };
+        let sql = format!("{before} {after};   ");
+        let actual = plugin.append_returning_clause(&sql, verb, &["id"]).unwrap();
+        assert_eq!(actual, format!("{before} OUTPUT {prefix}.[id] {after}"));
+    }
+}
+
+#[test]
+fn should_ignore_comments_and_preserve_line_breaks_in_output_sql() {
+    let sql = "UPDATE t SET \"a WHERE b\" = ? /* outer /* FROM */ WHERE */ -- WHERE\nWHERE id = ?";
+    let result = SqlServerPlugin::new()
+        .append_returning_clause(sql, DmlVerb::Update, &["id", "c"])
+        .unwrap();
+    assert_eq!(result, "UPDATE t SET \"a WHERE b\" = ? OUTPUT INSERTED.[id], INSERTED.[c] /* outer /* FROM */ WHERE */ -- WHERE\nWHERE id = ?");
+}
+
+#[test]
+fn should_separate_adjacent_values_and_keep_the_statement_terminator_before_a_comment() {
+    let sql = SqlServerPlugin::new()
+        .append_returning_clause("INSERT t(id)VALUES (1); -- end", DmlVerb::Insert, &["id"])
+        .unwrap();
+    assert_eq!(sql, "INSERT t(id) OUTPUT INSERTED.[id] VALUES (1); -- end");
+    let sql = SqlServerPlugin::new()
+        .append_returning_clause("DELETE FROM [t]; -- end", DmlVerb::Delete, &["id"])
+        .unwrap();
+    assert_eq!(sql, "DELETE FROM [t] OUTPUT DELETED.[id]; -- end");
+}
+
+#[test]
+fn should_reject_empty_output_projection() {
+    let result =
+        SqlServerPlugin::new().append_returning_clause("DELETE FROM t", DmlVerb::Delete, &[]);
+    assert!(matches!(
+        result,
+        Err(crate::error::OdbcError::ValidationError(_))
+    ));
+}
+
+#[test]
 fn should_append_output_clause_for_insert() {
     let plugin = SqlServerPlugin::new();
     let sql = plugin

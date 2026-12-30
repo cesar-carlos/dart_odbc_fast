@@ -89,6 +89,10 @@ Stream<T> streamWithQueryTimeout<T>({
     onPause: () => subscription?.pause(),
     onResume: () => subscription?.resume(),
     onCancel: () {
+      // Closing after a timeout or query error already awaited cancellation
+      // and attached its failure to the primary result. Only an explicit
+      // cancellation should forward the original cancellation future.
+      if (controller.isClosed) return Future<void>.value();
       done = true;
       timer?.cancel();
       return cancelSource();

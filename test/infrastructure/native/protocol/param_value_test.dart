@@ -175,6 +175,45 @@ void main() {
   });
 
   group('Optional explicit SQL typing (Phase 4 prototype)', () {
+    test('rejects incompatible explicit values with a type diagnostic', () {
+      for (final (type, value) in <(SqlDataType, Object)>[
+        (SqlDataType.int32, 1.5),
+        (SqlDataType.int64, '7'),
+        (SqlDataType.decimal(), false),
+        (SqlDataType.varChar(), 2),
+        (SqlDataType.nVarChar(), 3),
+        (SqlDataType.dateTime, 7),
+        (SqlDataType.date, false),
+        (SqlDataType.time, 1),
+        (SqlDataType.boolAsInt32, 1),
+      ]) {
+        expect(
+          () => paramValuesFromObjects([typedParam(type, value)]),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.message,
+              'message',
+              contains('got ${value.runtimeType}'),
+            ),
+          ),
+          reason: type.kind,
+        );
+      }
+    });
+
+    test('preserves temporal strings including precision and offset', () {
+      final values = paramValuesFromObjects([
+        typedParam(SqlDataType.dateTime, '2024-02-29T07:01:11.123456-03:00'),
+        typedParam(SqlDataType.date, '2024-02-29'),
+        typedParam(SqlDataType.time, '07:01:11.123456'),
+      ]);
+      expect(values.cast<ParamValueString>().map((p) => p.value), [
+        '2024-02-29T07:01:11.123456-03:00',
+        '2024-02-29',
+        '07:01:11.123456',
+      ]);
+    });
+
     test('SqlDataType.int32 maps to ParamValueInt32', () {
       final params = paramValuesFromObjects([
         typedParam(SqlDataType.int32, 42),
