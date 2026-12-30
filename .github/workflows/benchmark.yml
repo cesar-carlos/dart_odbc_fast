@@ -1,5 +1,5 @@
 # Comparative benchmarks against SQL Server.
-# Runs on workflow_dispatch (manual) or on push to main when native/** changes.
+# Compare the pre-push revision (first parent for manual runs) on the same runner.
 # Uses SQL Server 2022 Docker service; installs ODBC Driver 18 with fallback to 17.
 
 name: Benchmark
@@ -10,7 +10,12 @@ on:
     branches: [main, master]
     paths:
       - "native/**"
+      - "benchmarks/criterion_gate.py"
+      - "benchmarks/test_criterion_gate.py"
       - ".github/workflows/benchmark.yml"
+
+permissions:
+  contents: read
 
 jobs:
   # Criterion micro-benches (protocol encode/bind paths). No database or ODBC DSN.
@@ -38,10 +43,22 @@ jobs:
 
       - name: Run micro benchmarks (no DB)
         run: |
+          set -euo pipefail
           cd native
-          cargo bench --features test-helpers --bench bulk_operations_bench -- --noplot
-          cargo bench --bench columnar_v1_v2_encode -- --noplot
-          cargo bench --bench metadata_cache_bench -- --noplot
+          # These standalone runs have no reference. Ignore restored target/criterion trees.
+          CRITERION_HOME=$(mktemp -d)
+          export CRITERION_HOME
+          for bench in bulk_operations_bench columnar_v1_v2_encode metadata_cache_bench; do
+            features=()
+            if [[ "$bench" == bulk_operations_bench ]]; then
+              features=(--features test-helpers)
+            fi
+            cargo bench --locked "${features[@]}" --bench "$bench" -- --noplot --discard-baseline \
+              2>&1 | tee "$CRITERION_HOME/$bench.log"
+            if grep -Fq 'Criterion.rs ERROR' "$CRITERION_HOME/$bench.log"; then
+              exit 1
+            fi
+          done
 
   benchmark:
     runs-on: ubuntu-latest
@@ -57,6 +74,31 @@ jobs:
           MSSQL_PID: "Developer"
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Test benchmark gate
+        run: python3 benchmarks/test_criterion_gate.py -v
+
+      - name: Prepare reference revision
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base="$BEFORE"
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            base=$(git rev-parse HEAD^)
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$GITHUB_SHA" ]]
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base"
+          fi
+          reference=$(mktemp -d)
+          git archive "$base" native | tar -x -C "$reference"
+          # Use identical queries and sampling settings even if the harness changed.
+          cp native/odbc_engine/benches/comparative_bench.rs "$reference/native/odbc_engine/benches/"
+          echo "REFERENCE_NATIVE=$reference/native" >> "$GITHUB_ENV"
+          echo "SQL Server benchmarks — base $base vs $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -79,101 +121,53 @@ jobs:
         run: |
           sudo rm -f /usr/share/keyrings/microsoft-prod.gpg /etc/apt/sources.list.d/microsoft-prod.list
           curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
-          curl -fsSL https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
+          curl -fsSL "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list" | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
           sudo apt-get update
           if sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18; then
-            echo "SQLSERVER_ODBC_DRIVER=ODBC Driver 18 for SQL Server" >> $GITHUB_ENV
-            echo "SQLSERVER_ODBC_OPTIONS=Encrypt=no;TrustServerCertificate=yes;" >> $GITHUB_ENV
+            echo "SQLSERVER_ODBC_DRIVER=ODBC Driver 18 for SQL Server" >> "$GITHUB_ENV"
+            echo "SQLSERVER_ODBC_OPTIONS=Encrypt=no;TrustServerCertificate=yes;" >> "$GITHUB_ENV"
           else
             sudo ACCEPT_EULA=Y apt-get install -y msodbcsql17
-            echo "SQLSERVER_ODBC_DRIVER=ODBC Driver 17 for SQL Server" >> $GITHUB_ENV
-            echo "SQLSERVER_ODBC_OPTIONS=TrustServerCertificate=yes;" >> $GITHUB_ENV
+            echo "SQLSERVER_ODBC_DRIVER=ODBC Driver 17 for SQL Server" >> "$GITHUB_ENV"
+            echo "SQLSERVER_ODBC_OPTIONS=TrustServerCertificate=yes;" >> "$GITHUB_ENV"
           fi
 
-      - name: Wait for SQL Server
+      - name: Prepare disposable SQL Server database
+        env:
+          SQL_CONTAINER: ${{ job.services.mssql.id }}
         run: |
-          echo "Waiting for SQL Server to accept connections..."
-          for i in $(seq 1 30); do
-            if (echo > /dev/tcp/localhost/1433) 2>/dev/null; then
-              echo "Port 1433 open, waiting 5s for SQL Server to initialize..."
-              sleep 5
-              echo "SQL Server ready"
+          set -euo pipefail
+          for attempt in {1..30}; do
+            if docker exec "$SQL_CONTAINER" bash -ec '
+              export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+              /opt/mssql-tools18/bin/sqlcmd -S localhost -C -U sa -l 2 -b -Q "$1"
+            ' -- "IF DB_ID(N'BenchmarkTest') IS NULL CREATE DATABASE BenchmarkTest"; then
+              echo "ODBC_TEST_DSN=Driver={${SQLSERVER_ODBC_DRIVER}};Server=localhost,1433;Database=BenchmarkTest;UID=sa;PWD=BenchOdbc123!;${SQLSERVER_ODBC_OPTIONS}" >> "$GITHUB_ENV"
               exit 0
             fi
-            echo "Waiting... ($i/30)"
+            echo "Waiting for SQL Server ($attempt/30)"
             sleep 2
           done
-          echo "SQL Server did not start in time"
+          echo "SQL Server did not become ready" >&2
           exit 1
 
-      - name: Set ODBC_TEST_DSN
+      - name: Require all SQL Server comparisons and reject regressions
         run: |
-          echo "ODBC_TEST_DSN=Driver={${SQLSERVER_ODBC_DRIVER}};Server=localhost,1433;Database=master;UID=sa;PWD=BenchOdbc123!;${SQLSERVER_ODBC_OPTIONS}" >> $GITHUB_ENV
-
-      - name: Restore benchmark baseline
-        id: criterion-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: native/target/criterion
-          key: benchmark-baseline-${{ runner.os }}-${{ hashFiles('native/odbc_engine/benches/comparative_bench.rs', 'native/odbc_engine/Cargo.toml') }}-v2
-
-      - name: Run benchmarks (with regression check)
-        id: bench
-        run: |
-          set -o pipefail
-          cd native
-
-          # Criterion named baselines live under target/criterion/**/main/.
-          # A cold cache (or expired Actions cache) must seed first; --baseline
-          # panics when that directory is missing.
-          if find target/criterion -type d -name main 2>/dev/null | grep -q .; then
-            echo "Criterion baseline 'main' found; comparing."
-            echo "SEEDED_BASELINE=0" >> "$GITHUB_ENV"
-            cargo bench --features test-helpers --bench comparative_bench -- \
-              --verbose --baseline main 2>&1 | tee benchmark_output.txt
-          else
-            echo "Criterion baseline 'main' missing; seeding with --save-baseline main."
-            echo "SEEDED_BASELINE=1" >> "$GITHUB_ENV"
-            cargo bench --features test-helpers --bench comparative_bench -- \
-              --verbose --save-baseline main 2>&1 | tee benchmark_output.txt
-          fi
-
-      - name: Save benchmark baseline
-        if: success() && env.SEEDED_BASELINE == '1'
-        uses: actions/cache/save@v4
-        with:
-          path: native/target/criterion
-          key: benchmark-baseline-${{ runner.os }}-${{ hashFiles('native/odbc_engine/benches/comparative_bench.rs', 'native/odbc_engine/Cargo.toml') }}-v2
-
-      - name: Upload benchmark results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: benchmark-results
-          path: |
-            native/benchmark_output.txt
-            native/target/criterion/
-          if-no-files-found: warn
+          python3 benchmarks/criterion_gate.py "$REFERENCE_NATIVE" "$RUNNER_TEMP/criterion-pair"
 
       - name: Benchmark summary
         if: always()
         run: |
-          if [ -f native/benchmark_output.txt ]; then
-            {
-              echo "## Benchmark Results"
-              if [ "${SEEDED_BASELINE:-0}" = "1" ]; then
-                echo ""
-                echo "_Seeded Criterion baseline \`main\` (no regression compare this run)._"
-                echo ""
-              fi
-              echo '```'
-              # Prefer the Criterion analysis/panic tail over compile noise.
-              if grep -q 'Performance has regressed\|Baseline .* must exist\|time:' native/benchmark_output.txt; then
-                grep -E 'Benchmarking |time:|change:|Performance has|Baseline |Found [0-9]+ outliers|error:' \
-                  native/benchmark_output.txt | tail -120
-              else
-                tail -100 native/benchmark_output.txt
-              fi
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f "$RUNNER_TEMP/criterion-pair/summary.md" ]]; then
+            cat "$RUNNER_TEMP/criterion-pair/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Criterion comparison incomplete. See the job log." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Upload benchmark samples, comparisons and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-results
+          path: ${{ runner.temp }}/criterion-pair/
+          if-no-files-found: error

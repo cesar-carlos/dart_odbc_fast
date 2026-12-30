@@ -464,6 +464,24 @@ streaming case and adds `select/streaming_batched_drain` for the true batched
 streaming path. Treat the former as a compatibility/materialisation signal and
 the latter as the bounded-memory streaming signal.
 
+**SQL Server regression check**
+
+The [Benchmark workflow](../.github/workflows/benchmark.yml) compares the
+pre-push commit (first parent for manual runs) with the candidate. Both use
+the candidate's benchmark harness, the same runner and a disposable SQL Server
+database. Each run creates a fresh Criterion reference outside Cargo's cache.
+The job requires valid samples and comparisons for all 11 scenarios. It fails
+on a Criterion error or a slowdown classified as a regression (significance
+level 0.01 and the entire 99% confidence interval above 5%). The
+`benchmark-results` artifact includes both runs, their logs and a summary.
+
+To reproduce, set `ODBC_TEST_DSN` to a **disposable SQL Server database**.
+The benchmarks drop and recreate tables. From the repository root run
+`python3 benchmarks/criterion_gate.py /path/to/reference/native /path/to/new-output`
+with the same `comparative_bench.rs` in both workspaces. The output directory
+must be new. Run `python3 benchmarks/test_criterion_gate.py` without a database
+to check failure handling.
+
 Optional environment knobs:
 
 | Variable | Effect |
