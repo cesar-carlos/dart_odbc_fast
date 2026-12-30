@@ -306,7 +306,15 @@ jobs:
           toolchain: 1.93.0
           components: llvm-tools-preview
       - name: Validate coverage checks
-        run: python3 scripts/test_coverage_gate.py
+        run: |
+          python3 scripts/test_coverage_gate.py
+          python3 scripts/test_coverage_dart.py
+      - name: Cache coverage build dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage-llvm
+          workspaces: |
+            native -> target
       - name: Install drivers and Tarpaulin
         run: |
           curl -fsSL https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb -o "$RUNNER_TEMP/ms.deb"
@@ -384,7 +392,6 @@ jobs:
           export ODBC_COVERAGE_ORACLE="Driver={Oracle Instant Client ODBC};Dbq=//127.0.0.1:1521/XEPDB1;Uid=system;Pwd=$ORACLE_PASSWORD;"
           bash scripts/collect_coverage.sh
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
           name: coverage-reports
           path: |

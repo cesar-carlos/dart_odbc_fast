@@ -50,6 +50,7 @@ def check_dart(name, text):
         raise ValueError(f"{name}: only {len(passed)} successful, {len(done)} reported")
     if not any(e["type"] == "done" and e["success"] for e in events):
         raise ValueError(f"{name}: incomplete Dart test run")
+    return len(passed)
 
 
 def read_lines(path, prefix):

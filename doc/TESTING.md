@@ -193,6 +193,21 @@ Run `bash scripts/collect_coverage.sh`. Set `COVERAGE_BASE` to the full
 comparison commit SHA to check a patch. Reports are written to
 `coverage/lcov.info` and `native/coverage/lcov.info`.
 
+To check the offline Dart coverage phase on a development machine, build
+the native library, run `dart pub get` and then run
+`python scripts/coverage_dart.py --preflight` from the repository root.
+Use a clean checkout without a local `.env`. This optional check requires
+no databases. It discards its temporary data and never uploads coverage.
+
+The [offline runner](../scripts/coverage_dart.py) reports progress every
+30 seconds by group. If neither completed tests nor coverage files advance
+for 120 seconds, or the local Dart VM closes its WebSocket handshake
+while loading a suite, the runner discards that group's Dart and FFI data
+and tries it once with a single worker. A test failure, crash, incomplete
+report, second stall or ten-minute deadline fails the run. Live database
+suites run once. CI caches Rust build dependencies and generates both
+coverage reports from the checked-out commit.
+
 For a Rust-only diagnostic report with a different scope:
 
 ```powershell

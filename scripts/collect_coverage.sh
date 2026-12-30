@@ -23,7 +23,7 @@ native_report() {
   shift
   local log="$work/$name.log"
   echo "Rust $name"
-  (cd native && cargo tarpaulin --locked --engine llvm -p odbc_engine --skip-clean \
+  (cd native && timeout --kill-after=15s 15m cargo tarpaulin --locked --engine llvm -p odbc_engine --skip-clean \
     --timeout 600 --out Lcov --output-dir "$work/rust/$name" "$@") >"$log" 2>&1 ||
     { tail -80 "$log" >&2; return 1; }
   grep 'test result:' "$log"
@@ -80,7 +80,7 @@ dart_report() {
   shift
   local log="$work/dart-$name.log"
   echo "Dart $name"
-  dart test --coverage="$work/raw/$name" --file-reporter="json:$work/$name.json" \
+  timeout --kill-after=15s 10m dart test --coverage="$work/raw/$name" --file-reporter="json:$work/$name.json" \
     -r expanded "$@" >"$log" 2>&1 || { grep -A10 '\[E\]' "$log" >&2; tail -10 "$log" >&2; return 1; }
   tail -1 "$log"
   python3 scripts/coverage_gate.py check-dart "$name" "$work/$name.json"
@@ -88,9 +88,7 @@ dart_report() {
 
 cc -shared -fPIC test/fixtures/core_symbols.c -o "$work/core.so"
 ODBC_CORE_SYMBOL_FIXTURE="$work/core.so" dart_report legacy -j 1 test/integration/legacy_symbols_test.dart
-dart_report offline -j 4 test/application test/domain test/infrastructure test/core test/hook \
-  test/helpers/database_detection_test.dart test/public_api_exports_test.dart \
-  test/native_assets_test.dart test/contract test/validation
+python3 scripts/coverage_dart.py "$work"
 export ENABLE_E2E_TESTS=1 RUN_LIVE_TESTS=1
 ODBC_TEST_DSN="$ODBC_COVERAGE_MYSQL" dart_report mysql_smoke -j 1 test/e2e/odbc_smoke_test.dart
 ODBC_TEST_DSN="$ODBC_COVERAGE_ORACLE" dart_report oracle_smoke -j 1 test/e2e/odbc_smoke_test.dart
