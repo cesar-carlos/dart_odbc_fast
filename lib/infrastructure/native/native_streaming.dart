@@ -1,10 +1,8 @@
 part of 'native_odbc_connection.dart';
 
 const _nativeStreamAsyncStatusPending = 0;
-const _nativeStreamAsyncStatusReady = 1;
 const _nativeStreamAsyncStatusDone = 2;
 const _nativeStreamAsyncStatusError = -1;
-const _nativeStreamAsyncStatusCancelled = -2;
 
 mixin _NativeStreaming on _NativeOdbcState {
   /// Gets performance and operational metrics.
@@ -436,14 +434,10 @@ mixin _NativeStreaming on _NativeOdbcState {
         if (status == _nativeStreamAsyncStatusDone) {
           break;
         }
-        if (status == _nativeStreamAsyncStatusError ||
-            status == _nativeStreamAsyncStatusCancelled) {
-          throw (status == _nativeStreamAsyncStatusCancelled
-              ? const CancelledError()
-              : const QueryError(message: 'Async stream failed'));
-        }
-        if (status != _nativeStreamAsyncStatusReady) {
-          throw Exception('Unexpected async stream status: $status');
+        final statusFailure = asyncPollFailure(status, stream: true);
+        if (statusFailure != null) throw statusFailure;
+        if (status == _nativeStreamAsyncStatusError) {
+          throw const QueryError(message: 'Async stream failed');
         }
 
         final result = streamFetch(streamId, bufferSize: chunkSize);

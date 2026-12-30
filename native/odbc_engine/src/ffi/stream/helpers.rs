@@ -8,13 +8,23 @@ use crate::ffi::prelude::StreamCopyResult;
 use std::os::raw::{c_char, c_int, c_uint};
 
 /// Parses a NUL-terminated UTF-8 SQL pointer for stream entry points.
-pub(crate) fn parse_stream_sql<'a>(sql: *const c_char) -> Option<&'a str> {
-    if sql.is_null() {
-        return None;
-    }
-    // SAFETY: `sql` is non-null; caller guarantees a valid NUL-terminated C string.
-    let c_str = unsafe { guard::ptr_to_cstr(sql)? };
-    c_str.to_str().ok()
+pub(crate) fn parse_stream_sql(conn_id: u32, sql: *const c_char) -> Option<String> {
+    // SAFETY: the entry point requires a valid NUL-terminated string for any
+    // non-null pointer. Only owned UTF-8 is passed to a streaming worker.
+    let error = match unsafe { guard::ptr_to_cstr(sql) } {
+        Some(value) => match value.to_str() {
+            Ok(sql) => return Some(sql.to_owned()),
+            Err(_) => "Stream SQL must be valid UTF-8",
+        },
+        None => "Stream SQL pointer is null",
+    };
+    let mut state = try_lock_global_state()?;
+    set_connection_structured_error(
+        &mut state,
+        conn_id,
+        OdbcError::ValidationError(error.into()).to_structured(),
+    );
+    None
 }
 
 pub(crate) fn resolve_chunk_size(chunk_size: c_uint) -> usize {

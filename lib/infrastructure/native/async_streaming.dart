@@ -1,5 +1,18 @@
 part of 'async_native_odbc_connection.dart';
 
+/// Keep low-level AsyncError catches working while retaining the exact
+/// cancellation or protocol failure across the domain boundary.
+final class _StreamStatusError extends AsyncError {
+  _StreamStatusError(this.failure)
+      : super(code: AsyncErrorCode.queryFailed, message: failure.message);
+
+  final OdbcError failure;
+
+  @override
+  OdbcError toOdbcError() =>
+      failure.withDetails(failure.details.copyWith(cause: this));
+}
+
 mixin _AsyncStreaming
     on _AsyncOdbcState, _AsyncWorkerDispatch, _AsyncWorkerLifecycle {
   Future<int> _streamStart(
@@ -594,19 +607,13 @@ mixin _AsyncStreaming
         if (status == _streamAsyncStatusDone) {
           break;
         }
-        if (status == _streamAsyncStatusError ||
-            status == _streamAsyncStatusCancelled) {
+        final statusFailure = asyncPollFailure(status, stream: true);
+        if (statusFailure != null) throw _StreamStatusError(statusFailure);
+        if (status == _streamAsyncStatusError) {
           final workerError = await _safeGetWorkerError();
           throw AsyncError(
             code: AsyncErrorCode.queryFailed,
             message: workerError ?? 'Async stream failed with status $status',
-          );
-        }
-        if (status != _streamAsyncStatusReady) {
-          final workerError = await _safeGetWorkerError();
-          throw AsyncError(
-            code: AsyncErrorCode.queryFailed,
-            message: workerError ?? 'Unexpected async stream status: $status',
           );
         }
 

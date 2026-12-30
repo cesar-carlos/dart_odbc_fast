@@ -11,6 +11,7 @@ import 'package:odbc_fast/domain/entities/xid.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart';
 import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
 import 'package:odbc_fast/infrastructure/native/errors/native_execution_stage.dart';
+import 'package:odbc_fast/infrastructure/native/errors/odbc_error_translator.dart';
 import 'package:odbc_fast/infrastructure/native/isolate/message_protocol.dart';
 import 'package:odbc_fast/infrastructure/native/isolate/worker_failure_snapshot.dart';
 import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
@@ -246,7 +247,17 @@ void _sendWorkerResponse(
   Object? cause,
   StackTrace? stackTrace,
 }) {
+  final statusFailure = switch (response) {
+    StreamPollFetchResponse(:final status) =>
+      asyncPollFailure(status, stream: true),
+    IntResponse(:final value) when request is StreamPollAsyncRequest =>
+      asyncPollFailure(value, stream: true),
+    IntResponse(:final value) when request is AsyncPollRequest =>
+      asyncPollFailure(value, stream: false),
+    _ => null,
+  };
   final failed = cause != null ||
+      statusFailure != null ||
       switch (response) {
         // A negative capability probe is a successful observation.
         BoolResponse(:final value) =>
@@ -270,7 +281,9 @@ void _sendWorkerResponse(
         QueryResponse(:final error, :final hasData) =>
           error != null || !hasData,
         StreamFetchResponse(:final success) => !success,
-        StreamPollFetchResponse(:final status) => status < 0,
+        // Ready describes the poll only. The subsequent fetch can still fail.
+        StreamPollFetchResponse(:final status, :final success) =>
+          status < 0 || !success,
         AuditPayloadResponse(:final error) => error != null,
         PoolStateResponse(:final error) => error != null,
         XaRecoverResponse(:final error) => error != null,
@@ -303,8 +316,8 @@ void _sendWorkerResponse(
       error,
     _ => null,
   };
-  final captured =
-      NativeCallContext.takeFailure() ?? (cause is OdbcError ? cause : null);
+  final captured = NativeCallContext.takeFailure() ??
+      (cause is OdbcError ? cause : statusFailure);
   var message = captured?.message ?? known;
   var sqlState = captured?.sqlState;
   var nativeCode = captured?.nativeCode;
@@ -315,7 +328,17 @@ void _sendWorkerResponse(
           ? conn.getStructuredError()
           : conn.getStructuredErrorForConnection(connectionId);
       if (structured != null) {
-        message ??= structured.message;
+        // The stream response may contain legacy global text. Keep the
+        // message and driver codes from the same connection when available.
+        if (connectionId != null &&
+            (response is StreamFetchResponse ||
+                response is StreamPollFetchResponse) &&
+            structured.message.trim().isNotEmpty &&
+            structured.message.trim() != 'No error') {
+          message = structured.message;
+        } else {
+          message ??= structured.message;
+        }
         sqlState = structured.sqlStateString;
         nativeCode = structured.nativeCode;
       }
@@ -336,35 +359,27 @@ void _sendWorkerResponse(
     connectionId: connectionId,
     sqlState: sqlState,
     nativeCode: nativeCode,
-    code: ((response is IntResponse &&
-                response.value == -2 &&
-                (request is AsyncPollRequest ||
-                    request is StreamPollAsyncRequest)) ||
-            (response is StreamPollFetchResponse && response.status == -2))
-        ? OdbcErrorCode.cancelled
-        : captured?.code ??
-            (cause is FormatException
-                ? OdbcErrorCode.protocol
-                : cause != null
-                    ? OdbcErrorCode.internal
-                    : captured?.code ??
-                        switch (request) {
-                          InitializeRequest() =>
-                            OdbcErrorCode.environmentUnavailable,
-                          ConnectRequest() ||
-                          DisconnectRequest() ||
-                          PoolGetConnectionRequest() =>
-                            OdbcErrorCode.connection,
-                          CommitTransactionRequest() ||
-                          RollbackTransactionRequest() ||
-                          XaIdRequest() =>
-                            OdbcErrorCode.transaction,
-                          StreamCancelRequest() ||
-                          StreamCloseRequest() ||
-                          AsyncFreeRequest() =>
-                            OdbcErrorCode.cleanup,
-                          _ => OdbcErrorCode.query,
-                        }),
+    code: captured?.code ??
+        (cause is FormatException
+            ? OdbcErrorCode.protocol
+            : cause != null
+                ? OdbcErrorCode.internal
+                : switch (request) {
+                    InitializeRequest() => OdbcErrorCode.environmentUnavailable,
+                    ConnectRequest() ||
+                    DisconnectRequest() ||
+                    PoolGetConnectionRequest() =>
+                      OdbcErrorCode.connection,
+                    CommitTransactionRequest() ||
+                    RollbackTransactionRequest() ||
+                    XaIdRequest() =>
+                      OdbcErrorCode.transaction,
+                    StreamCancelRequest() ||
+                    StreamCloseRequest() ||
+                    AsyncFreeRequest() =>
+                      OdbcErrorCode.cleanup,
+                    _ => OdbcErrorCode.query,
+                  }),
     kind: captured == null ? null : WorkerFailureSnapshot.kindOf(captured),
     rowsInsertedBeforeFailure: captured is BulkPartialFailureError
         ? captured.rowsInsertedBeforeFailure

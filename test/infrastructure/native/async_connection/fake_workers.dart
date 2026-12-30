@@ -872,7 +872,7 @@ void fakeWorkerNotices(SendPort main) {
       main.send(
         IntResponse(
           message.requestId,
-          polls == 1 || mode == 'timeout' ? 0 : 1,
+          mode == 'invalid' ? 2 : (polls == 1 || mode == 'timeout' ? 0 : 1),
           subscribed: port != null,
         ),
       );
@@ -894,6 +894,54 @@ void fakeWorkerNotices(SendPort main) {
     }
   });
 }
+
+/// Records cleanup order across all stream modes, including failed fetches.
+void Function(SendPort) streamLifecycleWorker(
+  SendPort events, {
+  int status = 1,
+  bool failFetch = false,
+  bool failCleanup = false,
+}) =>
+    (main) {
+      final port = ReceivePort();
+      main.send(port.sendPort);
+      port.listen((request) {
+        if (request == 'shutdown') {
+          port.close();
+          return;
+        }
+        if (request is! WorkerRequest) return;
+        final id = request.requestId;
+        switch (request) {
+          case InitializeRequest():
+            main.send(InitializeResponse(id, success: true));
+          case StreamStartRequest() ||
+                StreamStartBatchedRequest() ||
+                StreamStartAsyncRequest() ||
+                StreamMultiStartBatchedRequest():
+            main.send(IntResponse(id, 41));
+          case StreamPollAsyncRequest():
+            main.send(IntResponse(id, status));
+          case StreamFetchRequest():
+            main.send(
+              StreamFetchResponse(
+                id,
+                success: !failFetch,
+                data: failFetch ? null : createStreamTestBuffer(),
+                error: failFetch ? 'fetch rejected' : null,
+              ),
+            );
+          case GetErrorRequest():
+            main.send(GetErrorResponse(id, 'poll rejected'));
+          case StreamCancelRequest(:final streamId) ||
+                StreamCloseRequest(:final streamId):
+            events.send((request.type.name, streamId));
+            main.send(BoolResponse(id, value: !failCleanup));
+          default:
+            throw StateError('Unexpected request: ${request.type}');
+        }
+      });
+    };
 
 /// Fake worker: supports async stream lifecycle requests.
 void fakeWorkerAsyncStreamSupport(SendPort mainSendPort) {

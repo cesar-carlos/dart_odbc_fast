@@ -8,6 +8,8 @@ import 'package:odbc_fast/infrastructure/native/bindings/odbc_bindings.dart'
     as odbc_bindings show Utf8;
 import 'package:odbc_fast/infrastructure/native/bindings/odbc_native.dart'
     show OdbcNative;
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
+import 'package:odbc_fast/infrastructure/native/errors/structured_error.dart';
 import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/native/pool_options.dart';
 import 'package:odbc_fast/odbc_fast.dart'
@@ -88,6 +90,57 @@ int _detectDriverPostgres(
 
 int _initSuccess() => 0;
 
+class _PollingConnection extends NativeOdbcConnection {
+  _PollingConnection(Iterator<int> polls)
+      : super.testing(
+          OdbcNative.withBindings(
+            FakeOdbcBindings.custom(
+              capabilities: const TestOdbcBindingsCapabilities(
+                supportsAsyncStreamApi: true,
+                supportsStreamAsyncEncodingOptions: false,
+              ),
+              overrides: TestOdbcBindingsOverrides(
+                init: _initSuccess,
+                streamStartAsync: _streamStartBatchedOne,
+                streamPollAsync: (_, out) {
+                  if (!polls.moveNext()) throw StateError('Unexpected poll');
+                  out.value = polls.current;
+                  return 0;
+                },
+                streamFetch: FakeOdbcBindings.streamFetchChunks(
+                  [FakeOdbcBindings.minimalStreamRowMajorFrame()],
+                ).streamFetch,
+              ),
+            ),
+          ),
+        );
+
+  final cleanup = <String>[];
+  int diagnosticReads = 0;
+
+  @override
+  StructuredError getStructuredError() {
+    diagnosticReads++;
+    return const StructuredError(
+      sqlState: [48, 56, 83, 48, 49],
+      nativeCode: 42,
+      message: 'communication failure',
+    );
+  }
+
+  @override
+  bool streamCancel(int streamId) {
+    cleanup.add('cancel $streamId');
+    return true;
+  }
+
+  @override
+  bool streamClose(int streamId) {
+    cleanup.add('close $streamId');
+    return true;
+  }
+}
+
 Uint8List _metricsWireBytes({
   int queryCount = 10,
   int errorCount = 2,
@@ -106,6 +159,45 @@ Uint8List _metricsWireBytes({
 
 void main() {
   group('NativeOdbcConnection', () {
+    group('streamAsync', () {
+      for (final (status, code) in [
+        (-1, OdbcErrorCode.connection),
+        (-2, OdbcErrorCode.cancelled),
+        (-3, OdbcErrorCode.protocol),
+        (44, OdbcErrorCode.protocol),
+      ]) {
+        test('should_classify_and_cleanup_when_poll_returns_$status', () async {
+          final connection = _PollingConnection([0, status].iterator)
+            ..initialize();
+          addTearDown(connection.dispose);
+          await expectLater(
+            NativeCallContext.capture(
+              () => connection.streamAsync(1, 'SELECT 1').drain<void>(),
+            ),
+            throwsA(
+              isA<OdbcError>().having((e) => e.code, 'code', code).having(
+                    (e) => e.nativeCode,
+                    'driver',
+                    status == -1 ? 42 : null,
+                  ),
+            ),
+          );
+          expect(connection.diagnosticReads, status == -1 ? 1 : 0);
+          expect(connection.cleanup, ['cancel 1', 'close 1']);
+        });
+      }
+
+      test('should_fetch_only_ready_frames_and_close_after_done', () async {
+        final connection = _PollingConnection([0, 1, 0, 2].iterator)
+          ..initialize();
+        addTearDown(connection.dispose);
+        final batches = await connection.streamAsync(1, 'SELECT 1').toList();
+        expect(batches.single.rowCount, 1);
+        expect(batches.single.columns.single.name, 'id');
+        expect(connection.cleanup, ['close 1']);
+      });
+    });
+
     test('exposes typed audit logger wrapper', () {
       final connection = _connection(const TestOdbcBindingsOverrides());
       expect(connection.auditLogger, isA<OdbcAuditLogger>());

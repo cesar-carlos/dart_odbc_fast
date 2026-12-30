@@ -97,6 +97,37 @@ Future<T> _dispatch<T extends WorkerResponse>(
   return (message is WorkerReply ? message.response : message) as T;
 }
 
+class _PollingConnection extends _UnavailableConnection {
+  _PollingConnection(this.status);
+  final int status;
+  int fetches = 0;
+
+  @override
+  int executeAsyncStart(int connectionId, String sql) => 55;
+
+  @override
+  int asyncPoll(int requestId) => status;
+
+  @override
+  int streamMultiStartAsync(
+    int connectionId,
+    String sql, {
+    int fetchSize = 1000,
+    int chunkSize = 64 * 1024,
+    int resultEncodingWire = 0,
+  }) =>
+      7;
+
+  @override
+  int streamPollAsync(int streamId) => status;
+
+  @override
+  StreamFetchResult streamFetch(int streamId, {int? bufferSize}) {
+    fetches++;
+    return StreamFetchResult(success: false, data: null, hasMore: false);
+  }
+}
+
 class _UnavailableConnection implements NativeOdbcConnection {
   @override
   String getError() => 'operation unavailable';
@@ -146,6 +177,126 @@ class _UnavailableConnection implements NativeOdbcConnection {
 }
 
 void main() {
+  group('worker query polling', () {
+    test('should_report_malformed_native_poll_without_driver_codes', () async {
+      final connection = _connection(
+        TestOdbcBindingsOverrides(
+          init: _initSuccess,
+          asyncPoll: (_, __) => throw const FormatException('invalid status'),
+        ),
+      );
+      addTearDown(connection.dispose);
+      await _dispatch<InitializeResponse>(
+        const InitializeRequest(0),
+        connection,
+      );
+      final reply = await _dispatch<IntResponse>(
+        const AsyncPollRequest(11, 55),
+        connection,
+      );
+      expect(reply.value, -1);
+      expect(reply.failure?.code, OdbcErrorCode.protocol);
+      expect(reply.failure?.cause, contains('invalid status'));
+      expect(reply.failure?.nativeCode, isNull);
+    });
+
+    for (final status in [-1, -2, -3, 2]) {
+      test('should_scope_diagnostics_when_query_poll_returns_$status',
+          () async {
+        final connection = _PollingConnection(status);
+        final start = await _dispatch<IntResponse>(
+          const ExecuteAsyncStartRequest(10, 12, 'SELECT 1'),
+          connection,
+        );
+        final reply = await _dispatch<IntResponse>(
+          AsyncPollRequest(11, start.value),
+          connection,
+        );
+        expect(reply.value, status);
+        expect(
+          reply.failure?.code,
+          switch (status) {
+            -1 => OdbcErrorCode.query,
+            -2 => OdbcErrorCode.cancelled,
+            _ => OdbcErrorCode.protocol,
+          },
+        );
+        expect(reply.failure?.sqlState, status == -1 ? '42S02' : null);
+        expect(reply.failure?.nativeCode, status == -1 ? 208 : null);
+      });
+    }
+  });
+
+  group('worker stream polling', () {
+    for (final status in [0, 1, 2, -1, -2, -3, 44]) {
+      test('should_report_status_${status}_without_fetching', () async {
+        final connection = _PollingConnection(status);
+        final start = await _dispatch<IntResponse>(
+          const StreamMultiStartAsyncRequest(10, 12, 'SELECT 1'),
+          connection,
+        );
+        final reply = await _dispatch<IntResponse>(
+          StreamPollAsyncRequest(11, start.value),
+          connection,
+        );
+        expect(reply.value, status);
+        expect(connection.fetches, 0);
+        expect(
+          reply.failure?.code,
+          switch (status) {
+            0 || 1 || 2 => null,
+            -1 => OdbcErrorCode.query,
+            -2 => OdbcErrorCode.cancelled,
+            _ => OdbcErrorCode.protocol,
+          },
+        );
+        expect(reply.failure?.sqlState, status == -1 ? '42S02' : null);
+      });
+
+      test('should_capture_only_failed_operations_when_poll_returns_$status',
+          () async {
+        final connection = _PollingConnection(status);
+        final start = await _dispatch<IntResponse>(
+          const StreamMultiStartAsyncRequest(10, 12, 'SELECT 1'),
+          connection,
+        );
+        final port = ReceivePort();
+        addTearDown(port.close);
+        handleWorkerRequestForTesting(
+          StreamPollFetchRequest(11, start.value),
+          port.sendPort,
+          connection,
+        );
+        final reply = await port.first as WorkerReply;
+        final response = reply.response as StreamPollFetchResponse;
+        expect(response.status, status);
+        expect(connection.fetches, status == 1 ? 1 : 0);
+        if (status == 0 || status == 2) {
+          expect(reply.failure, isNull);
+          return;
+        }
+        final failure = reply.failure;
+        expect(failure, isNotNull);
+        expect(failure!.requestId, 11);
+        expect(failure.connectionId, 12);
+        expect(failure.operation, 'streamPollFetch');
+        if (status == -2 || status == -3 || status == 44) {
+          expect(
+            failure.code,
+            status == -2 ? OdbcErrorCode.cancelled : OdbcErrorCode.protocol,
+          );
+          expect(failure.sqlState, isNull, reason: 'no unrelated driver error');
+          expect(failure.nativeCode, isNull);
+        } else {
+          expect(failure.code, OdbcErrorCode.query);
+          expect(failure.sqlState, '42S02');
+          expect(failure.nativeCode, 208);
+          expect(failure.message, 'unknown table');
+        }
+      });
+    }
+  });
+
   group('worker dispatch', timeout: const Timeout(Duration(minutes: 2)), () {
     test('should_route_unavailable_catalog_and_query_payloads_to_the_requester',
         () async {

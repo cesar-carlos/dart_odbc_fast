@@ -2,16 +2,156 @@ import 'dart:typed_data';
 
 import 'package:odbc_fast/domain/entities/result_encoding.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart';
+import 'package:odbc_fast/infrastructure/native/bindings/odbc_native.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
 import 'package:odbc_fast/infrastructure/native/isolate/message_protocol.dart';
+import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/multi_result_stream_decoder.dart';
+import 'package:odbc_fast/infrastructure/native/protocol/param_value.dart';
 import 'package:odbc_fast/infrastructure/repositories/odbc_repository_impl.dart';
 import 'package:test/test.dart';
 
 import '../../../helpers/binary_protocol_test_helper.dart';
 import '../../../helpers/fake_async_native_for_errors.dart';
+import '../../native/bindings/fake_odbc_bindings.dart';
 import 'helpers.dart';
 
+class _LegacyMultiConnection extends NativeOdbcConnection {
+  _LegacyMultiConnection({required bool supportsStream})
+      : super.testing(
+          OdbcNative.withBindings(
+            FakeOdbcBindings.stub(
+              handlers: StubOdbcBindingsHandlers(
+                forceSupportsMultiResultStream: supportsStream,
+              ),
+            ),
+          ),
+        );
+
+  int starts = 0;
+  final calls = <(String, Uint8List?)>[];
+  Uint8List? result;
+
+  @override
+  bool initialize() => true;
+  @override
+  int connect(String connectionString) => 17;
+
+  int _unsupported() {
+    starts++;
+    NativeCallContext.record(
+      const UnsupportedFeatureError(message: 'stream symbol missing'),
+    );
+    return 0;
+  }
+
+  @override
+  int streamMultiStartBatched(
+    int connectionId,
+    String sql, {
+    int fetchSize = 1000,
+    int chunkSize = 64 * 1024,
+    int resultEncodingWire = 0,
+  }) =>
+      _unsupported();
+
+  @override
+  int streamMultiStartBatchedParams(
+    int connectionId,
+    String sql,
+    Uint8List params, {
+    int fetchSize = 1000,
+    int chunkSize = 64 * 1024,
+    int resultEncodingWire = 0,
+  }) =>
+      _unsupported();
+
+  @override
+  Uint8List? executeQueryMulti(
+    int connectionId,
+    String sql, {
+    int? maxBufferBytes,
+    int? initialBufferBytes,
+    int fetchSize = 0,
+  }) {
+    calls.add((sql, null));
+    return result;
+  }
+
+  @override
+  Uint8List? executeQueryMultiParams(
+    int connectionId,
+    String sql,
+    Uint8List? paramsBuffer, {
+    int? maxBufferBytes,
+    int? initialBufferBytes,
+    int fetchSize = 0,
+  }) {
+    calls.add((sql, paramsBuffer));
+    return result;
+  }
+}
+
 void main() {
+  for (final supportsStream in [false, true]) {
+    group('buffered fallback with stream capability $supportsStream', () {
+      late _LegacyMultiConnection native;
+      late OdbcRepositoryImpl repo;
+      late String id;
+      const params = [ParamValueInt32(7)];
+      const sql = 'SELECT ? AS id';
+      setUp(() async {
+        native = _LegacyMultiConnection(supportsStream: supportsStream);
+        addTearDown(native.dispose);
+        repo = OdbcRepositoryImpl(native);
+        await repo.initialize();
+        id = (await repo.connect('Driver={Test}')).getOrThrow().id;
+        native.result = Uint8List.fromList([
+          2, 0, 0, 0, // MULT v1 item count
+          ...rowCountMultiStreamFrame(3),
+          ...resultSetMultiStreamFrame([
+            'id',
+          ], [
+            ['7'],
+          ]),
+        ]);
+      });
+
+      test('should_keep_result_order_when_falling_back_to_buffered_batches',
+          () async {
+        final items =
+            await repo.streamQueryMultiBatches(id, 'SELECT 7 AS id').toList();
+        expect(items, hasLength(2));
+        expect(items.first.getOrThrow().rowCount, 3);
+        expect(items.last.getOrThrow().isContinuationBatch, isFalse);
+        expect(items.last.getOrThrow().resultSet!.rows.single, ['7']);
+        expect(native.starts, supportsStream ? 1 : 0);
+        expect(native.calls, [('SELECT 7 AS id', null)]);
+      });
+
+      test(
+          'should_forward_input_once_when_streaming_parameters_are_unavailable',
+          () async {
+        final items =
+            await repo.streamQueryMultiParamValues(id, sql, params).toList();
+        expect(items.first.getOrThrow().rowCount, 3);
+        expect(items.last.getOrThrow().resultSet!.rows.single, ['7']);
+        expect(native.calls.single.$1, sql);
+        expect(native.calls.single.$2, serializeParams(params));
+      });
+
+      test('should_report_one_protocol_error_when_fallback_is_malformed',
+          () async {
+        native.result = malformedMultiResultBuffer();
+        final result = await repo
+            .streamQueryMultiBatchesParamValues(id, sql, params)
+            .single;
+        expect(result.exceptionOrNull(), isA<MalformedPayloadError>());
+        expect(native.calls.single.$2, serializeParams(params));
+      });
+    });
+  }
+
   group('OdbcRepositoryImpl wave 7b guards and error mapping', () {
     late FakeAsyncNativeForRepositoryErrors native;
     late OdbcRepositoryImpl repository;
@@ -25,6 +165,17 @@ void main() {
       final conn = (await repository.connect('Driver={Test}')).getOrNull();
       expect(conn, isNotNull);
       connectionId = conn!.id;
+    });
+
+    test('should_not_retry_when_a_stream_returns_an_invalid_poll_status',
+        () async {
+      native
+        ..streamMultiStartAsyncResult = 9
+        ..streamPollAsyncResponses = [0, 87];
+      final result =
+          await repository.streamQueryMulti(connectionId, 'SELECT 1').single;
+      expect(result.exceptionOrNull(), isA<MalformedPayloadError>());
+      expect(native.streamPollAndFetchCallCount, 2);
     });
 
     test(

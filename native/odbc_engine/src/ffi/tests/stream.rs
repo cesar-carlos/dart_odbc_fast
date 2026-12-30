@@ -30,6 +30,82 @@ use super::support::{
 };
 
 #[test]
+#[serial(ffi_last_error)]
+fn should_replace_stale_diagnostics_when_stream_sql_is_invalid() {
+    odbc_init();
+    let id = next_test_invalid_id();
+    let malformed = [0xffu8, 0];
+    for sql in [std::ptr::null(), malformed.as_ptr().cast::<c_char>()] {
+        for start in [
+            odbc_stream_start_batched_options,
+            odbc_stream_start_async_options,
+            odbc_stream_multi_start_batched_options,
+            odbc_stream_multi_start_async_options,
+        ] {
+            state::set_connection_error(id, "previous failure".into());
+            assert_eq!(start(id, sql, 1, 32, 0), 0);
+            let diagnostic = state::get_connection_structured_error(id)
+                .expect("invalid SQL must replace the previous connection diagnostic");
+            assert!(diagnostic.message.contains("SQL"));
+        }
+        for start in [
+            odbc_stream_start_batched_params_options,
+            odbc_stream_start_async_params_options,
+            odbc_stream_multi_start_batched_params_options,
+            odbc_stream_multi_start_async_params_options,
+        ] {
+            state::set_connection_error(id, "previous failure".into());
+            assert_eq!(start(id, sql, std::ptr::null(), 0, 1, 32, 0), 0);
+            let diagnostic = state::get_connection_structured_error(id).expect("SQL error");
+            assert!(diagnostic.message.contains("SQL"));
+        }
+        state::set_connection_error(id, "previous failure".into());
+        assert_eq!(odbc_stream_start(id, sql, 32), 0);
+        assert!(state::get_connection_structured_error(id).is_some());
+    }
+    state::clear_connection_error(id);
+}
+
+#[test]
+fn should_validate_stream_encoding_before_looking_up_the_connection() {
+    odbc_init();
+    let id = next_test_invalid_id();
+    for start in [
+        odbc_stream_start_batched_options,
+        odbc_stream_start_async_options,
+        odbc_stream_multi_start_batched_options,
+        odbc_stream_multi_start_async_options,
+    ] {
+        let sql = c"SELECT 1".as_ptr();
+        assert_eq!(start(id, sql, 1, 64, u32::MAX), 0);
+        let message = state::get_connection_error_message(id).expect("invalid encoding");
+        assert!(message.contains("result_encoding"), "{message}");
+        assert_eq!(start(id, sql, 1, 64, 0), 0);
+        let diagnostic = state::get_connection_structured_error(id).expect("missing connection");
+        assert!(!diagnostic.message.contains("result_encoding"));
+        state::clear_connection_error(id);
+    }
+}
+
+#[test]
+fn should_reject_missing_parameter_storage_before_reserving_a_multi_stream() {
+    odbc_init();
+    let id = next_test_invalid_id();
+    for start in [
+        odbc_stream_multi_start_async_params_options,
+        odbc_stream_multi_start_batched_params_options,
+    ] {
+        assert_eq!(
+            start(id, c"SELECT 1".as_ptr(), std::ptr::null(), 1, 1, 64, 0),
+            0
+        );
+        let diagnostic = state::get_connection_error_message(id).expect("parameter error");
+        assert!(diagnostic.contains("params_buffer"), "{diagnostic}");
+        state::clear_connection_error(id);
+    }
+}
+
+#[test]
 fn test_ffi_stream_start_null_sql() {
     odbc_init();
 
@@ -54,8 +130,8 @@ fn test_ffi_stream_fetch_invalid_stream() {
 
     let invalid_id = next_test_invalid_id();
     let mut buffer = vec![0u8; 1024];
-    let mut written: c_uint = 0;
-    let mut has_more: u8 = 0;
+    let mut written: c_uint = 32;
+    let mut has_more: u8 = 1;
 
     let result = odbc_stream_fetch(
         invalid_id,
@@ -66,6 +142,7 @@ fn test_ffi_stream_fetch_invalid_stream() {
     );
 
     assert_eq!(result, -1, "Invalid stream ID should return -1");
+    assert_eq!((written, has_more), (0, 0));
 
     let error = get_last_error();
     assert!(

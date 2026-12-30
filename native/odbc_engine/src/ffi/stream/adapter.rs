@@ -27,7 +27,7 @@ pub(crate) fn parse_result_encoding(conn_id: u32, result_encoding: u32) -> Optio
 
 /// Buffer-mode streaming (`odbc_stream_start`).
 pub(crate) fn stream_start(conn_id: u32, sql: *const c_char, chunk_size: u32) -> u32 {
-    let Some(sql_str) = parse_stream_sql(sql) else {
+    let Some(sql_str) = parse_stream_sql(conn_id, sql) else {
         return 0;
     };
 
@@ -40,7 +40,7 @@ pub(crate) fn stream_start(conn_id: u32, sql: *const c_char, chunk_size: u32) ->
     let Some(mut state) = try_lock_global_state() else {
         return 0;
     };
-    state::ffi_audit_logger().log_query(conn_id, sql_str);
+    state::ffi_audit_logger().log_query(conn_id, &sql_str);
     let mut target = match take_runnable_connection(&mut state, conn_id) {
         Ok(target) => target,
         Err(e) => {
@@ -70,10 +70,10 @@ pub(crate) fn stream_start(conn_id: u32, sql: *const c_char, chunk_size: u32) ->
             let _numeric = conn_guard.numeric_scope();
             conn_guard.checked_connection().and_then(|conn| {
                 if let Some(threshold) = spill_threshold_mb {
-                    executor.execute_streaming_with_spill(conn, sql_str, Some(threshold))
+                    executor.execute_streaming_with_spill(conn, &sql_str, Some(threshold))
                 } else {
                     executor
-                        .execute_streaming(conn, sql_str)
+                        .execute_streaming(conn, &sql_str)
                         .map(StreamState::InMemory)
                 }
             })
@@ -81,10 +81,10 @@ pub(crate) fn stream_start(conn_id: u32, sql: *const c_char, chunk_size: u32) ->
         RunnableConnection::Pooled { pooled, .. } => match pooled.lock() {
             Ok(conn_guard) => conn_guard.checked_connection().and_then(|conn| {
                 if let Some(threshold) = spill_threshold_mb {
-                    executor.execute_streaming_with_spill(conn, sql_str, Some(threshold))
+                    executor.execute_streaming_with_spill(conn, &sql_str, Some(threshold))
                 } else {
                     executor
-                        .execute_streaming(conn, sql_str)
+                        .execute_streaming(conn, &sql_str)
                         .map(StreamState::InMemory)
                 }
             }),
@@ -114,11 +114,30 @@ pub(crate) fn stream_start(conn_id: u32, sql: *const c_char, chunk_size: u32) ->
             stream_id
         }
         Err(e) => {
-            set_connection_error(
-                &mut state,
-                conn_id,
-                format!("odbc_stream_start failed: {}", e),
-            );
+            set_operation_error(&mut state, Some(conn_id), "odbc_stream_start", e);
+            0
+        }
+    }
+}
+
+fn finish_stream_start(
+    conn_id: u32,
+    reservation: StreamReservation,
+    result: Result<StreamKind>,
+    operation: &str,
+) -> u32 {
+    match result {
+        Ok(kind) => {
+            let Some(mut state) = try_lock_global_state() else {
+                return 0;
+            };
+            insert_stream(&mut state, reservation.stream_id, conn_id, kind)
+        }
+        Err(error) => {
+            release_pooled_stream_reservation(conn_id, &reservation.target);
+            if let Some(mut state) = try_lock_global_state() {
+                set_operation_error(&mut state, Some(conn_id), operation, error);
+            }
             0
         }
     }
@@ -158,7 +177,7 @@ fn start_batched_stream_common_with_params(
     encoding: ResultEncoding,
     error_prefix: &str,
 ) -> u32 {
-    let Some(sql_str) = parse_stream_sql(sql) else {
+    let Some(sql_str) = parse_stream_sql(conn_id, sql) else {
         return 0;
     };
 
@@ -191,7 +210,7 @@ fn start_batched_stream_common_with_params(
         return 0;
     };
 
-    state::ffi_audit_logger().log_query(conn_id, sql_str);
+    state::ffi_audit_logger().log_query(conn_id, &sql_str);
 
     let reservation = match reserve_stream_start(&mut state, conn_id) {
         Ok(reservation) => reservation,
@@ -203,7 +222,6 @@ fn start_batched_stream_common_with_params(
 
     let fetch_size = resolve_fetch_size(fetch_size);
     let chunk_size = resolve_chunk_size(chunk_size);
-    let sql_owned = sql_str.to_string();
 
     drop(state);
 
@@ -212,7 +230,7 @@ fn start_batched_stream_common_with_params(
         StreamStartTarget::Regular { handles } => executor.start_batched_stream_with_params(
             handles.clone(),
             conn_id,
-            sql_owned,
+            sql_str,
             params,
             fetch_size,
             chunk_size,
@@ -221,7 +239,7 @@ fn start_batched_stream_common_with_params(
         StreamStartTarget::Pooled { pool_id, pooled } => executor
             .start_batched_stream_pooled_with_params(
                 Arc::clone(pooled),
-                sql_owned,
+                sql_str,
                 params,
                 fetch_size,
                 chunk_size,
@@ -230,31 +248,12 @@ fn start_batched_stream_common_with_params(
             ),
     };
 
-    match start_result {
-        Ok(batched_state) => {
-            let Some(mut state) = try_lock_global_state() else {
-                return 0;
-            };
-            insert_stream(
-                &mut state,
-                reservation.stream_id,
-                conn_id,
-                StreamKind::Batched(batched_state),
-            )
-        }
-        Err(e) => {
-            release_pooled_stream_reservation(conn_id, &reservation.target);
-            let Some(mut state) = try_lock_global_state() else {
-                return 0;
-            };
-            set_connection_error(
-                &mut state,
-                conn_id,
-                format!("{} failed: {}", error_prefix, e),
-            );
-            0
-        }
-    }
+    finish_stream_start(
+        conn_id,
+        reservation,
+        start_result.map(StreamKind::Batched),
+        error_prefix,
+    )
 }
 
 /// Batched streaming with row-major encoding.
@@ -377,7 +376,7 @@ fn start_async_stream_common_with_params(
     encoding: ResultEncoding,
     error_prefix: &str,
 ) -> u32 {
-    let Some(sql_str) = parse_stream_sql(sql) else {
+    let Some(sql_str) = parse_stream_sql(conn_id, sql) else {
         return 0;
     };
 
@@ -410,7 +409,7 @@ fn start_async_stream_common_with_params(
         return 0;
     };
 
-    state::ffi_audit_logger().log_query(conn_id, sql_str);
+    state::ffi_audit_logger().log_query(conn_id, &sql_str);
 
     let reservation = match reserve_stream_start(&mut state, conn_id) {
         Ok(reservation) => reservation,
@@ -422,7 +421,6 @@ fn start_async_stream_common_with_params(
 
     let fetch_size = resolve_fetch_size(fetch_size);
     let chunk_size = resolve_chunk_size(chunk_size);
-    let sql_owned = sql_str.to_string();
 
     drop(state);
 
@@ -431,7 +429,7 @@ fn start_async_stream_common_with_params(
         StreamStartTarget::Regular { handles } => executor.start_async_stream_with_params(
             handles.clone(),
             conn_id,
-            sql_owned,
+            sql_str,
             params,
             fetch_size,
             chunk_size,
@@ -440,7 +438,7 @@ fn start_async_stream_common_with_params(
         StreamStartTarget::Pooled { pool_id, pooled } => executor
             .start_async_stream_pooled_with_params(
                 Arc::clone(pooled),
-                sql_owned,
+                sql_str,
                 params,
                 fetch_size,
                 chunk_size,
@@ -449,31 +447,12 @@ fn start_async_stream_common_with_params(
             ),
     };
 
-    match start_result {
-        Ok(async_state) => {
-            let Some(mut state) = try_lock_global_state() else {
-                return 0;
-            };
-            insert_stream(
-                &mut state,
-                reservation.stream_id,
-                conn_id,
-                StreamKind::AsyncBatched(async_state),
-            )
-        }
-        Err(e) => {
-            release_pooled_stream_reservation(conn_id, &reservation.target);
-            let Some(mut state) = try_lock_global_state() else {
-                return 0;
-            };
-            set_connection_error(
-                &mut state,
-                conn_id,
-                format!("{} failed: {}", error_prefix, e),
-            );
-            0
-        }
-    }
+    finish_stream_start(
+        conn_id,
+        reservation,
+        start_result.map(StreamKind::AsyncBatched),
+        error_prefix,
+    )
 }
 
 /// Async batched streaming with row-major encoding.
@@ -571,13 +550,13 @@ fn start_multi_batched_common(
     result_encoding: ResultEncoding,
     error_prefix: &str,
 ) -> u32 {
-    let Some(sql_str) = parse_stream_sql(sql) else {
+    let Some(sql_str) = parse_stream_sql(conn_id, sql) else {
         return 0;
     };
     let Some(mut state) = try_lock_global_state() else {
         return 0;
     };
-    state::ffi_audit_logger().log_query(conn_id, sql_str);
+    state::ffi_audit_logger().log_query(conn_id, &sql_str);
     let reservation = match reserve_stream_start(&mut state, conn_id) {
         Ok(reservation) => reservation,
         Err(e) => {
@@ -587,7 +566,6 @@ fn start_multi_batched_common(
     };
     let fetch_size = resolve_fetch_size(fetch_size);
     let chunk_size = resolve_chunk_size(chunk_size);
-    let sql_owned = sql_str.to_string();
     drop(state);
 
     let start_result = if async_mode {
@@ -595,7 +573,7 @@ fn start_multi_batched_common(
             StreamStartTarget::Regular { handles } => crate::engine::start_multi_async_stream(
                 handles.clone(),
                 conn_id,
-                sql_owned,
+                sql_str,
                 chunk_size,
                 fetch_size,
                 result_encoding,
@@ -604,7 +582,7 @@ fn start_multi_batched_common(
             StreamStartTarget::Pooled { pool_id, pooled } => {
                 crate::engine::start_multi_async_stream_pooled(
                     Arc::clone(pooled),
-                    sql_owned,
+                    sql_str,
                     chunk_size,
                     fetch_size,
                     result_encoding,
@@ -618,7 +596,7 @@ fn start_multi_batched_common(
             StreamStartTarget::Regular { handles } => crate::engine::start_multi_batched_stream(
                 handles.clone(),
                 conn_id,
-                sql_owned,
+                sql_str,
                 chunk_size,
                 fetch_size,
                 result_encoding,
@@ -627,7 +605,7 @@ fn start_multi_batched_common(
             StreamStartTarget::Pooled { pool_id, pooled } => {
                 crate::engine::start_multi_batched_stream_pooled(
                     Arc::clone(pooled),
-                    sql_owned,
+                    sql_str,
                     chunk_size,
                     fetch_size,
                     result_encoding,
@@ -638,26 +616,7 @@ fn start_multi_batched_common(
         }
     };
 
-    match start_result {
-        Ok(kind) => {
-            let Some(mut state) = try_lock_global_state() else {
-                return 0;
-            };
-            insert_stream(&mut state, reservation.stream_id, conn_id, kind)
-        }
-        Err(e) => {
-            release_pooled_stream_reservation(conn_id, &reservation.target);
-            let Some(mut state) = try_lock_global_state() else {
-                return 0;
-            };
-            set_connection_error(
-                &mut state,
-                conn_id,
-                format!("{} failed: {}", error_prefix, e),
-            );
-            0
-        }
-    }
+    finish_stream_start(conn_id, reservation, start_result, error_prefix)
 }
 
 /// Multi-result batched streaming.
@@ -707,14 +666,6 @@ pub(crate) fn stream_multi_start_async(conn_id: u32, sql: *const c_char, chunk_s
         ResultEncoding::RowMajor,
         "odbc_stream_multi_start_async",
     )
-}
-
-fn copy_param_bytes(params_buffer: *const u8, params_len: u32) -> Vec<u8> {
-    if params_buffer.is_null() || params_len == 0 {
-        return Vec::new();
-    }
-    // SAFETY: caller keeps the buffer readable for this call; bytes are copied.
-    unsafe { std::slice::from_raw_parts(params_buffer, params_len as usize) }.to_vec()
 }
 
 pub(crate) fn stream_multi_start_batched_params_options(
@@ -788,14 +739,24 @@ fn start_multi_with_params(conn_id: u32, start: MultiParamStart, error_prefix: &
     let Some(encoding) = parse_result_encoding(conn_id, result_encoding) else {
         return 0;
     };
-    let params = copy_param_bytes(params_buffer, params_len);
-    let Some(sql_str) = parse_stream_sql(sql) else {
+    let Some(sql_str) = parse_stream_sql(conn_id, sql) else {
         return 0;
+    };
+    // SAFETY: the caller supplies readable storage for this call. Validate
+    // the pointer/length pair and copy before reserving a worker or stream.
+    let params = match unsafe { read_param_buffer_owned(params_buffer, params_len) } {
+        Ok(params) => params,
+        Err(message) => {
+            if let Some(mut state) = try_lock_global_state() {
+                set_invalid_param_buffer_error(&mut state, conn_id, message);
+            }
+            return 0;
+        }
     };
     let Some(mut state) = try_lock_global_state() else {
         return 0;
     };
-    state::ffi_audit_logger().log_query(conn_id, sql_str);
+    state::ffi_audit_logger().log_query(conn_id, &sql_str);
     let reservation = match reserve_stream_start(&mut state, conn_id) {
         Ok(reservation) => reservation,
         Err(e) => {
@@ -805,7 +766,6 @@ fn start_multi_with_params(conn_id: u32, start: MultiParamStart, error_prefix: &
     };
     let fetch_size = resolve_fetch_size(fetch_size);
     let chunk_size = resolve_chunk_size(chunk_size);
-    let sql_owned = sql_str.to_string();
     drop(state);
     let start_result = if async_mode {
         match &reservation.target {
@@ -813,7 +773,7 @@ fn start_multi_with_params(conn_id: u32, start: MultiParamStart, error_prefix: &
                 crate::engine::start_multi_async_stream_with_params(
                     handles.clone(),
                     conn_id,
-                    sql_owned,
+                    sql_str,
                     chunk_size,
                     fetch_size,
                     encoding,
@@ -824,7 +784,7 @@ fn start_multi_with_params(conn_id: u32, start: MultiParamStart, error_prefix: &
             StreamStartTarget::Pooled { pool_id, pooled } => {
                 crate::engine::start_multi_async_stream_pooled_with_params(
                     Arc::clone(pooled),
-                    sql_owned,
+                    sql_str,
                     chunk_size,
                     fetch_size,
                     encoding,
@@ -840,7 +800,7 @@ fn start_multi_with_params(conn_id: u32, start: MultiParamStart, error_prefix: &
                 crate::engine::start_multi_batched_stream_with_params(
                     handles.clone(),
                     conn_id,
-                    sql_owned,
+                    sql_str,
                     chunk_size,
                     fetch_size,
                     encoding,
@@ -851,7 +811,7 @@ fn start_multi_with_params(conn_id: u32, start: MultiParamStart, error_prefix: &
             StreamStartTarget::Pooled { pool_id, pooled } => {
                 crate::engine::start_multi_batched_stream_pooled_with_params(
                     Arc::clone(pooled),
-                    sql_owned,
+                    sql_str,
                     chunk_size,
                     fetch_size,
                     encoding,
@@ -862,26 +822,7 @@ fn start_multi_with_params(conn_id: u32, start: MultiParamStart, error_prefix: &
             }
         }
     };
-    match start_result {
-        Ok(kind) => {
-            let Some(mut state) = try_lock_global_state() else {
-                return 0;
-            };
-            insert_stream(&mut state, reservation.stream_id, conn_id, kind)
-        }
-        Err(e) => {
-            release_pooled_stream_reservation(conn_id, &reservation.target);
-            let Some(mut state) = try_lock_global_state() else {
-                return 0;
-            };
-            set_connection_error(
-                &mut state,
-                conn_id,
-                format!("{} failed: {}", error_prefix, e),
-            );
-            0
-        }
-    }
+    finish_stream_start(conn_id, reservation, start_result, error_prefix)
 }
 
 /// Multi-result async batched streaming with explicit wire encoding.
@@ -914,6 +855,33 @@ mod tests {
     use crate::ffi::global_state::{DEFAULT_CHUNK_SIZE, DEFAULT_FETCH_SIZE};
 
     #[test]
+    fn should_preserve_the_driver_error_when_start_fails_after_reservation() {
+        let conn = u32::MAX - 3;
+        let stream_id = state::allocate_stream_id(conn);
+        assert_ne!(stream_id, 0);
+        let reservation = StreamReservation {
+            stream_id,
+            target: StreamStartTarget::Regular {
+                handles: Arc::new(std::sync::Mutex::new(crate::handles::HandleManager::new())),
+            },
+        };
+        let failure = OdbcError::Structured {
+            sqlstate: *b"08003",
+            native_code: 17,
+            message: "connection was closed".into(),
+        };
+        assert_eq!(
+            finish_stream_start(conn, reservation, Err(failure), "odbc_stream_start_async"),
+            0
+        );
+        let error = state::get_connection_structured_error(conn).expect("driver error");
+        state::clear_connection_error(conn);
+        assert_eq!((error.sqlstate, error.native_code), (*b"08003", 17));
+        assert!(error.message.contains("odbc_stream_start_async"));
+        assert_eq!(state::stream_connection_id(stream_id), None);
+    }
+
+    #[test]
     fn parse_result_encoding_accepts_wire_codes() {
         assert_eq!(ResultEncoding::from_wire(0), Some(ResultEncoding::RowMajor));
         assert_eq!(ResultEncoding::from_wire(1), Some(ResultEncoding::Columnar));
@@ -926,7 +894,7 @@ mod tests {
 
     #[test]
     fn parse_stream_sql_rejects_null_pointer() {
-        assert!(parse_stream_sql(std::ptr::null()).is_none());
+        assert!(parse_stream_sql(0, std::ptr::null()).is_none());
     }
 
     #[test]

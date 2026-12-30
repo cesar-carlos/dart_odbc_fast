@@ -182,11 +182,9 @@ mixin _AsyncQueryAsync on _AsyncOdbcState, _AsyncWorkerDispatch {
                 const QueryError(message: 'Async query failed');
             NativeCallContext.record(primary);
             return null;
-          case -2: // cancelled
-            primary = const CancelledError();
-            NativeCallContext.record(primary);
-            return null;
           default:
+            primary = NativeCallContext.takeFailure() ??
+                asyncPollFailure(status, stream: false);
             return null;
         }
       }

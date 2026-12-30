@@ -46,10 +46,8 @@ part 'async_worker_stats.dart';
 
 const _defaultRequestTimeout = Duration(seconds: 30);
 const _streamAsyncStatusPending = 0;
-const _streamAsyncStatusReady = 1;
 const _streamAsyncStatusDone = 2;
 const _streamAsyncStatusError = -1;
-const _streamAsyncStatusCancelled = -2;
 const _pollBackoffMin = Duration(milliseconds: 1);
 
 /// Non-blocking wrapper around ODBC using a long-lived worker isolate.

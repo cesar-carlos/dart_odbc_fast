@@ -97,7 +97,7 @@ mixin _NativeAsyncAudit on _NativeOdbcState {
   int? asyncPoll(int requestId) => _captureSync(
         'asyncPoll',
         () => _native.asyncPoll(requestId),
-        failed: (value) => value == null || value < 0,
+        failed: (value) => value == null || value == -1,
       );
 
   /// Retrieves binary result for a completed async request.
@@ -160,7 +160,7 @@ mixin _NativeAsyncAudit on _NativeOdbcState {
   int? streamPollAsync(int streamId) => _captureSync(
         'streamPollAsync',
         () => _native.streamPollAsync(streamId),
-        failed: (value) => value == null || value < 0,
+        failed: (value) => value == null || value == -1,
       );
 
   /// Gets audit events as JSON payload.

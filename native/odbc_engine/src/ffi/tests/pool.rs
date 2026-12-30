@@ -637,6 +637,64 @@ fn should_keep_checkout_registered_while_transaction_begin_is_reserved() {
 
 #[test]
 #[serial(ffi_pool_txn)]
+fn should_discard_a_poisoned_lease_after_stream_worker_failure() {
+    let Some(dsn) = ffi_test_dsn() else {
+        eprintln!("Skipping: ODBC_TEST_DSN not set");
+        return;
+    };
+    assert_eq!(odbc_init(), 0);
+    let pool = odbc_pool_create(CString::new(dsn).expect("test DSN").as_ptr(), 1);
+    let id = odbc_pool_get_connection(pool);
+    let lease = state::get_pooled_connection(id)
+        .expect("checked out lease")
+        .pooled;
+    std::thread::spawn(move || {
+        let _guard = lease.lock().expect("worker acquires lease");
+        panic!("simulate interrupted ODBC worker");
+    })
+    .join()
+    .expect_err("only the disposable lease is poisoned");
+
+    for start in [
+        odbc_stream_start_batched_options,
+        odbc_stream_start_async_options,
+        odbc_stream_multi_start_batched_options,
+        odbc_stream_multi_start_async_options,
+    ] {
+        let stream = start(id, c"SELECT 1".as_ptr(), 1, 256, 0);
+        assert_ne!(stream, 0);
+        let (mut data, mut written, mut more) = ([0xab; 32], 17, 1);
+        let result = odbc_stream_fetch(stream, data.as_mut_ptr(), 32, &mut written, &mut more);
+        assert_eq!(odbc_stream_close(stream), 0);
+        assert_eq!((result, written, more), (-1, 0, 0));
+        assert_eq!(data, [0xab; 32]);
+        assert!(state::get_connection_error_message(id)
+            .expect("worker diagnostic")
+            .contains("pooled connection"));
+    }
+    // A worker can signal the failure just before dropping its reservation.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while state::with_pool_maps_mut(|maps| maps.pooled_connection_busy_count(id)) != Some(0) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worker retained its lease"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(odbc_pool_release_connection(id), 1);
+    assert!(!state::contains_pooled_connection(id));
+    assert!(state::get_connection_error_message(id)
+        .expect("release failure")
+        .contains("poisoned"));
+    let replacement = odbc_pool_get_connection(pool);
+    assert_ne!(replacement, 0);
+    assert_ne!(replacement, id);
+    assert_eq!(odbc_pool_release_connection(replacement), 0);
+    assert_eq!(odbc_pool_close(pool), 0);
+}
+
+#[test]
+#[serial(ffi_pool_txn)]
 fn should_fail_closed_and_consume_pool_after_a_worker_panics_with_the_lease() {
     let Some(dsn) = ffi_test_dsn() else {
         eprintln!("Skipping: ODBC_TEST_DSN not set");

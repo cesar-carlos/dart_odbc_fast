@@ -331,6 +331,11 @@ pub extern "C" fn odbc_stream_fetch(
         if !require_stream_fetch_ptrs(out_buf, out_written, has_more) {
             return -1;
         }
+        // A caller may reuse its output slots between fetches. A failed fetch
+        // must never advertise the previous frame. A short buffer (-2) still
+        // reports the required size and retains the pending frame.
+        // SAFETY: both output slots are non-null and writable by the caller.
+        unsafe { helpers::write_stream_fetch_end(out_written, has_more) };
 
         let stream_conn_id = state::stream_connection_id(stream_id);
 

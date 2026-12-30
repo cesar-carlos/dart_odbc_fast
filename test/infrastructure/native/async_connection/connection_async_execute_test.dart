@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
 import 'package:odbc_fast/odbc_fast.dart';
 import 'package:odbc_fast/odbc_fast_native.dart';
 import 'package:test/test.dart';
@@ -20,6 +21,17 @@ void main() {
     expect(native.getWorkerPoolStats().failedRequests, 1);
   });
   group('AsyncNativeOdbcConnection async execute', () {
+    test('should_record_an_invalid_poll_and_free_the_request_once', () async {
+      final native = AsyncNativeOdbcConnection(isolateEntry: fakeWorkerNotices);
+      addTearDown(native.dispose);
+      await native.initialize();
+      await NativeCallContext.capture(() async {
+        expect(await native.executeAsync(1, 'invalid'), isNull);
+        expect(NativeCallContext.takeFailure()?.code, OdbcErrorCode.protocol);
+      });
+      expect(await native.executeAsync(1, 'early'), [2, 2, 2, 1, 0]);
+    });
+
     test('should run async execute lifecycle via worker messages', () async {
       final async = AsyncNativeOdbcConnection(
         isolateEntry: fakeWorkerAsyncExecuteSupport,

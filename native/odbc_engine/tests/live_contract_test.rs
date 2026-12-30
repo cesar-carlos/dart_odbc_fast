@@ -30,6 +30,72 @@ impl Drop for Session {
 }
 
 #[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_not_execute_multi_stream_when_parameter_storage_is_missing() {
+    let session = Session::open();
+    for start in [
+        odbc_stream_multi_start_batched_params_options,
+        odbc_stream_multi_start_async_params_options,
+    ] {
+        let stream = start(
+            session.0,
+            c"SELECT 1".as_ptr(),
+            std::ptr::null(),
+            4,
+            1,
+            64,
+            0,
+        );
+        if stream != 0 {
+            drain(stream, false);
+        }
+        assert_eq!(
+            stream, 0,
+            "a missing buffer must not become a parameterless query"
+        );
+        let empty = start(
+            session.0,
+            c"SELECT 1".as_ptr(),
+            std::ptr::null(),
+            0,
+            1,
+            64,
+            0,
+        );
+        assert!(!drain(empty, false).is_empty());
+    }
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_preserve_driver_fields_when_buffered_stream_start_fails() {
+    let session = Session::open();
+    assert_eq!(
+        odbc_stream_start(
+            session.0,
+            c"SELECT * FROM #missing_stream_source".as_ptr(),
+            64
+        ),
+        0
+    );
+    let mut bytes = [0_u8; 4096];
+    let mut written = 0;
+    assert_eq!(
+        odbc_get_structured_error_for_connection(
+            session.0,
+            bytes.as_mut_ptr(),
+            bytes.len() as u32,
+            &mut written
+        ),
+        0
+    );
+    let diagnostic = odbc_engine::StructuredError::deserialize(&bytes[..written as usize])
+        .expect("structured SQL Server diagnostic");
+    assert_eq!(&diagnostic.sqlstate, b"42S02");
+    assert_eq!(diagnostic.native_code, 208);
+}
+
+#[test]
 fn should_reject_invalid_xa_inputs_without_creating_a_handle() {
     let null = std::ptr::null();
     for start in [odbc_xa_start, odbc_xa_resume_prepared] {
@@ -208,6 +274,235 @@ fn drain(stream: u32, small_first: bool) -> Vec<u8> {
     assert_eq!(odbc_stream_close(stream), 0);
     assert_ne!(odbc_stream_close(stream), 0);
     data
+}
+
+fn directed_integer(direction: u8, value: i32) -> Vec<u8> {
+    let mut data = b"DRT1".to_vec();
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.push(direction);
+    data.extend(ParamValue::Integer(value).serialize());
+    data
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_accept_only_input_parameters_in_buffered_and_streamed_multi_results() {
+    let session = Session::open();
+    let sql = c"SELECT CAST(? AS int) AS n; SELECT 7 AS other";
+    let legacy = serialize_params(&[ParamValue::Integer(42)]);
+    let input = directed_integer(0, 42);
+    let output = directed_integer(1, 42);
+    let inout = directed_integer(2, 42);
+    let malformed = &input[..input.len() - 1];
+    let buffered = |params: &[u8]| {
+        let mut bytes = [0; 4096];
+        let mut written = 0;
+        let rc = odbc_exec_query_multi_params(
+            session.0,
+            sql.as_ptr(),
+            params.as_ptr(),
+            params.len() as u32,
+            bytes.as_mut_ptr(),
+            bytes.len() as u32,
+            &mut written,
+        );
+        (rc, bytes[..written as usize].to_vec())
+    };
+    let (rc, expected) = buffered(&legacy);
+    assert_eq!(rc, 0);
+    assert!(!expected.is_empty());
+    assert_eq!(buffered(&input), (0, expected));
+    for invalid in [&output[..], &inout, malformed] {
+        assert_eq!(buffered(invalid), (-1, vec![]));
+    }
+    for start in [
+        odbc_stream_multi_start_batched_params_options,
+        odbc_stream_multi_start_async_params_options,
+    ] {
+        let open = |params: &[u8]| {
+            start(
+                session.0,
+                sql.as_ptr(),
+                params.as_ptr(),
+                params.len() as u32,
+                1,
+                64,
+                0,
+            )
+        };
+        let expected = drain(open(&legacy), false);
+        for invalid in [&output[..], &inout, malformed] {
+            let stream = open(invalid);
+            assert_ne!(stream, 0, "decoding is performed in the worker");
+            let (mut buf, mut size, mut more) = ([0; 128], 0, 0);
+            let rc = odbc_stream_fetch(stream, buf.as_mut_ptr(), 128, &mut size, &mut more);
+            assert_eq!(odbc_stream_close(stream), 0);
+            assert_eq!((rc, size), (-1, 0));
+        }
+        assert_eq!(drain(open(&input), false), expected);
+    }
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_keep_row_counts_and_continuation_batches_in_multi_stream_order() {
+    let session = Session::open();
+    let sql = c"DECLARE @t TABLE(n int); INSERT INTO @t VALUES (1),(2); SELECT n FROM @t ORDER BY n; UPDATE @t SET n=3 WHERE n=1; SELECT COUNT(*) AS n FROM @t";
+    for start in [
+        odbc_stream_multi_start_batched_options,
+        odbc_stream_multi_start_async_options,
+    ] {
+        let bytes = drain(start(session.0, sql.as_ptr(), 1, 64, 0), false);
+        let mut frames = Vec::new();
+        let mut remaining = &bytes[..];
+        while !remaining.is_empty() {
+            let len = u32::from_le_bytes(remaining[1..5].try_into().expect("frame size")) as usize;
+            let payload = &remaining[5..5 + len];
+            let count = (remaining[0] == 1)
+                .then(|| i64::from_le_bytes(payload.try_into().expect("row count")));
+            frames.push((remaining[0], count));
+            remaining = &remaining[5 + len..];
+        }
+        assert_eq!(
+            frames,
+            [(1, Some(2)), (0, None), (2, None), (1, Some(1)), (0, None)]
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_propagate_late_sql_server_errors_after_delivering_a_result_set() {
+    let session = Session::open();
+    for start in [
+        odbc_stream_multi_start_batched,
+        odbc_stream_multi_start_async,
+    ] {
+        let stream = start(
+            session.0,
+            c"SELECT 1 AS n; RAISERROR('stream rejected', 16, 1)".as_ptr(),
+            4096,
+        );
+        assert_ne!(stream, 0);
+        let (mut buf, mut size, mut more) = ([0; 4096], 0, 0);
+        assert_eq!(
+            odbc_stream_fetch(stream, buf.as_mut_ptr(), 4096, &mut size, &mut more),
+            0
+        );
+        assert!(size > 5);
+        assert_eq!((buf[0], more), (0, 1));
+        let rc = odbc_stream_fetch(stream, buf.as_mut_ptr(), 4096, &mut size, &mut more);
+        assert_eq!(odbc_stream_close(stream), 0);
+        assert_eq!(rc, -1);
+        assert_eq!(
+            (size, more),
+            (0, 0),
+            "a failed fetch must not report the previous frame"
+        );
+        let mut written = 0;
+        assert_eq!(
+            odbc_get_structured_error_for_connection(
+                session.0,
+                buf.as_mut_ptr(),
+                4096,
+                &mut written
+            ),
+            0
+        );
+        let error = odbc_engine::StructuredError::deserialize(&buf[..written as usize])
+            .expect("late diagnostic");
+        assert_eq!(error.native_code, 50000);
+        assert!(error.message.contains("stream rejected"));
+    }
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_preserve_per_chunk_diagnostics_when_parallel_pool_writes_fail() {
+    use odbc_engine::protocol::{
+        serialize_bulk_insert_payload_v2, BulkColumnData, BulkColumnSpec, BulkColumnType,
+        BulkInsertPayload,
+    };
+
+    assert_eq!(std::env::var("ENABLE_E2E_TESTS").as_deref(), Ok("1"));
+    let dsn =
+        CString::new(std::env::var("ODBC_TEST_DSN").expect("SQL Server DSN")).expect("test DSN");
+    assert_eq!(odbc_init(), 0);
+    let pool = odbc_pool_create(dsn.as_ptr(), 2);
+    assert_ne!(pool, 0);
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let mut payload = BulkInsertPayload {
+        table: format!("missing_bulk_{seed}"),
+        columns: vec![BulkColumnSpec {
+            name: "id".into(),
+            col_type: BulkColumnType::I32,
+            nullable: false,
+            max_len: 0,
+        }],
+        row_count: 2,
+        column_data: vec![BulkColumnData::I32 {
+            values: vec![1, 2],
+            null_bitmap: None,
+        }],
+    };
+    let wire = serialize_bulk_insert_payload_v2(&payload).expect("valid two-row batch");
+    let mut rows = u32::MAX;
+    let mut report = [0; 4096];
+    let insert = |data: &[u8], rows: &mut u32, report: &mut [u8]| {
+        odbc_bulk_insert_parallel_v2(
+            pool,
+            data.as_ptr(),
+            data.len() as u32,
+            2,
+            rows,
+            report.as_mut_ptr(),
+            report.len() as u32,
+        )
+    };
+    assert_eq!(insert(&wire[..wire.len() - 1], &mut rows, &mut report), -1);
+    let written = insert(&wire, &mut rows, &mut report);
+    assert!(written > 25, "expected chunk diagnostics");
+    assert_eq!(rows, 0);
+    assert_eq!(&report[..4], &2u32.to_le_bytes());
+    let mut records = &report[4..written as usize];
+    for chunk in 0..2u32 {
+        assert_eq!(&records[..4], &chunk.to_le_bytes());
+        let len = u32::from_le_bytes(records[13..17].try_into().expect("message length")) as usize;
+        let diagnostic = odbc_engine::StructuredError::deserialize(&records[4..17 + len])
+            .expect("structured chunk diagnostic");
+        assert_eq!(diagnostic.native_code, 208);
+        assert_eq!(&diagnostic.sqlstate, b"42S02");
+        records = &records[17 + len..];
+    }
+    assert!(records.is_empty());
+    assert_eq!(
+        odbc_bulk_insert_parallel(
+            pool,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            wire.as_ptr(),
+            wire.len() as u32,
+            2,
+            &mut rows
+        ),
+        -1
+    );
+    let mut text = [0u8; 2048];
+    let length = odbc_get_error(text.as_mut_ptr().cast(), text.len() as u32);
+    assert!(length > 0);
+    let message = String::from_utf8_lossy(&text[..length as usize]);
+    assert!(message.contains("chunk[0]") && message.contains("chunk[1]"));
+    payload.row_count = 0;
+    payload.column_data.clear();
+    let empty = serialize_bulk_insert_payload_v2(&payload).expect("schema only");
+    rows = 42;
+    assert_eq!(insert(&empty, &mut rows, &mut report), 0);
+    assert_eq!(rows, 0);
+    assert_eq!(odbc_pool_close(pool), 0);
 }
 
 #[test]
@@ -1301,6 +1596,68 @@ fn should_reuse_pooled_queries_after_statement_and_execution_errors() {
     assert_eq!(odbc_async_free(request), 0);
     assert_eq!(odbc_pool_release_connection(conn), 0);
     assert_eq!(odbc_pool_close(pool), 0);
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_reuse_cached_queries_after_a_writer_fails_and_fallback_for_untyped_nulls() {
+    use odbc_engine::engine::{ResultEncoding, StreamingExecutor};
+    let pool = live_pool();
+    let mut lease = pool.get().expect("pool lease");
+    let cached = lease.cached_mut();
+    let sql = "SELECT CAST(? AS int) AS n";
+    let input = [ParamValue::Integer(41)];
+    let encoding = ResultEncoding::RowMajor;
+    let expected = cached
+        .execute_query_with_params(sql, &input)
+        .expect("baseline");
+    let mut output = vec![];
+    assert!(cached.can_reuse_prepared_for_params(&input));
+    assert!(cached
+        .can_reuse_prepared_for_params(&[ParamValue::Null, ParamValue::String("test".into())]));
+    assert!(!cached.can_reuse_prepared_for_params(&[ParamValue::Null, ParamValue::Integer(42)]));
+    assert!(!cached.can_reuse_prepared_for_params(&[ParamValue::Null]));
+    let wire = directed_integer(0, 41);
+    let mut full = &mut [0u8; 0][..];
+    let failure = cached
+        .try_execute_param_buffer_with_encoding_into(sql, &wire, encoding, None, &mut full)
+        .expect_err("an exhausted writer must propagate the error");
+    assert!(failure.to_string().contains("write failed"));
+    cached
+        .execute_with_params_and_encoding_into(sql, &input, encoding, None, &mut output)
+        .expect("fresh writer");
+    assert_eq!(output, expected);
+    assert_eq!(
+        cached
+            .try_execute_param_buffer_with_encoding("SELECT 41 AS n", &[], encoding, None)
+            .expect("zero parameters"),
+        expected
+    );
+    let mut rows = Vec::new();
+    StreamingExecutor::new(1024)
+        .execute_streaming_batched_with_cached_params(
+            cached,
+            sql,
+            &[ParamValue::Null],
+            1,
+            |bytes| {
+                rows.push(bytes.to_vec());
+                Ok(())
+            },
+            None,
+            encoding,
+        )
+        .expect("driver describes the parameter on the uncached path");
+    let null_row = cached
+        .try_execute_param_buffer_with_encoding(
+            sql,
+            &serialize_params(&[ParamValue::Null]),
+            encoding,
+            None,
+        )
+        .expect("null baseline");
+    assert_ne!(null_row, expected);
+    assert_eq!(rows, [null_row]);
 }
 
 #[test]
