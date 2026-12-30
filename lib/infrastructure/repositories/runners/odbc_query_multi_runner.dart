@@ -96,16 +96,8 @@ class OdbcQueryMultiRunner {
         );
         if (qr == null) {
           return await ffi.convertNativeErrorToFailure<QueryResult>(
-            errorFactory: ({
-              required message,
-              sqlState,
-              nativeCode,
-            }) =>
-                QueryError(
-              message: message,
-              sqlState: sqlState,
-              nativeCode: nativeCode,
-            ),
+            errorFactory: odbcQueryErrorFactory,
+            nativeConnectionId: nativeId,
             fallbackMessage: 'Failed to execute parameterized query',
           );
         }

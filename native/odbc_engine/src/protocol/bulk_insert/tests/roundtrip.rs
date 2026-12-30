@@ -2,6 +2,30 @@ use super::{
     bulk_rows_from_vecs, parse_bulk_insert_payload, serialize_bulk_insert_payload, BulkColumnData,
     BulkColumnSpec, BulkColumnType, BulkInsertPayload,
 };
+use crate::protocol::BulkCellBytes;
+
+#[test]
+fn should_copy_only_the_requested_slice_when_owning_bulk_bytes() {
+    let storage = std::sync::Arc::from([0xaa, 0, 0xff, 0, 0xbb]);
+    let cell = BulkCellBytes::from_arc_slice(storage, 1, 3);
+    let expected: &[u8] = &[0, 0xff, 0];
+    assert_eq!(cell, *expected);
+    assert_eq!(expected, cell);
+    assert_eq!(cell, [0, 0xff, 0]);
+    assert_eq!(cell.as_ref(), expected);
+    assert_eq!(cell.to_vec(), expected);
+    assert_eq!(cell.into_owned().as_ref(), expected);
+}
+
+#[test]
+fn should_isolate_owned_bulk_cells_when_the_source_buffer_changes() {
+    let mut source = vec![1, 0, 255];
+    let copied = BulkCellBytes::from(source.as_slice());
+    source[0] = 42;
+    let moved = BulkCellBytes::from(source);
+    assert_eq!(&copied[..], &[1, 0, 255]);
+    assert_eq!(&moved[..], &[42, 0, 255]);
+}
 
 #[test]
 fn should_retain_variable_cells_after_input_is_overwritten_and_dropped() {

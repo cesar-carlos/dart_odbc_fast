@@ -5,6 +5,114 @@ use super::{
 };
 
 #[test]
+fn should_roundtrip_schema_only_when_bulk_batch_is_empty() {
+    let payload = BulkInsertPayload {
+        table: "empty_items".into(),
+        columns: vec![BulkColumnSpec {
+            name: "n".into(),
+            col_type: BulkColumnType::I32,
+            nullable: true,
+            max_len: 0,
+        }],
+        row_count: 0,
+        column_data: vec![],
+    };
+    for encode in [
+        serialize_bulk_insert_payload,
+        super::serialize_bulk_insert_payload_v2,
+    ] {
+        let wire = encode(&payload).expect("schema without cells");
+        let decoded = parse_bulk_insert_payload(&wire).expect("empty batch");
+        assert_eq!(decoded.row_count, 0);
+        assert_eq!(decoded.columns[0].name, "n");
+    }
+}
+
+#[test]
+fn should_reject_inconsistent_columns_before_serializing_either_bulk_format() {
+    use crate::error::OdbcError;
+    let mut payload = BulkInsertPayload {
+        table: "items".into(),
+        columns: vec![BulkColumnSpec {
+            name: "n".into(),
+            col_type: BulkColumnType::I32,
+            nullable: true,
+            max_len: 0,
+        }],
+        row_count: 2,
+        column_data: vec![],
+    };
+    let valid = BulkColumnData::I32 {
+        values: vec![8, 9],
+        null_bitmap: Some(vec![1]),
+    };
+    for data in [
+        vec![],
+        vec![valid.clone(), valid.clone()],
+        vec![BulkColumnData::I32 {
+            values: vec![8],
+            null_bitmap: Some(vec![1]),
+        }],
+        vec![BulkColumnData::I32 {
+            values: vec![8, 9],
+            null_bitmap: None,
+        }],
+        vec![BulkColumnData::I32 {
+            values: vec![8, 9],
+            null_bitmap: Some(vec![1, 0]),
+        }],
+    ] {
+        payload.column_data = data;
+        for encode in [
+            serialize_bulk_insert_payload,
+            super::serialize_bulk_insert_payload_v2,
+        ] {
+            assert!(matches!(
+                encode(&payload),
+                Err(OdbcError::MalformedPayload(_))
+            ));
+        }
+    }
+    payload.column_data = vec![valid];
+    for encode in [
+        serialize_bulk_insert_payload,
+        super::serialize_bulk_insert_payload_v2,
+    ] {
+        let bytes = encode(&payload).expect("valid two-row bitmap");
+        let decoded = parse_bulk_insert_payload(&bytes).expect("matching columns");
+        assert!(
+            matches!(&decoded.column_data[0], BulkColumnData::I32 { null_bitmap: Some(bits), .. } if bits == &[1])
+        );
+    }
+}
+
+#[test]
+fn should_reject_legacy_width_mismatch_before_reserving_storage() {
+    let mut payload = BulkInsertPayload {
+        table: "items".into(),
+        columns: vec![BulkColumnSpec {
+            name: "label".into(),
+            col_type: BulkColumnType::Text,
+            nullable: false,
+            max_len: 4,
+        }],
+        row_count: 1,
+        column_data: vec![BulkColumnData::Text {
+            rows: bulk_rows_from_vecs(vec![b"abc".to_vec()]),
+            max_len: 3,
+            null_bitmap: None,
+        }],
+    };
+    assert!(matches!(
+        serialize_bulk_insert_payload(&payload),
+        Err(crate::OdbcError::MalformedPayload(_))
+    ));
+    payload.columns[0].max_len = 3;
+    let wire = serialize_bulk_insert_payload(&payload).expect("consistent width");
+    assert!(parse_bulk_insert_payload(&wire).is_ok());
+}
+
+#[test]
 fn serialize_rejects_too_many_rows() {
     let p = BulkInsertPayload {
         table: "t".to_string(),

@@ -131,7 +131,12 @@ impl ParamValue {
         let payload = if len > 0 { &data[5..consumed] } else { &[] };
 
         let p = match tag {
-            TAG_NULL => ParamValue::Null,
+            TAG_NULL if len == 0 => ParamValue::Null,
+            TAG_NULL => {
+                return Err(OdbcError::ValidationError(
+                    "ParamValue::Null expected 0-byte payload".to_string(),
+                ));
+            }
             TAG_STRING => {
                 let s = std::str::from_utf8(payload).map_err(|_| {
                     OdbcError::ValidationError("Invalid UTF-8 in ParamValue::String".to_string())

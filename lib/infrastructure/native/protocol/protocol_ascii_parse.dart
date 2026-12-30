@@ -160,18 +160,18 @@ int? tryParseAsciiInt(Uint8List data) {
       return null;
     }
   }
+  // At most 18 decimal digits always fit. Let the VM check longer
+  // magnitudes, including the asymmetric signed minimum, without wrapping.
+  if (end - i > 18) {
+    return int.tryParse(String.fromCharCodes(data, start, end), radix: 10);
+  }
   var value = 0;
-  var anyDigit = false;
   for (; i < end; i++) {
     final c = data[i];
     if (c < 0x30 || c > 0x39) {
       return null;
     }
-    anyDigit = true;
     value = value * 10 + (c - 0x30);
-  }
-  if (!anyDigit) {
-    return null;
   }
   return negative ? -value : value;
 }

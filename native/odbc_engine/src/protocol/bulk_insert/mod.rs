@@ -149,6 +149,7 @@ fn serialize_bulk_insert_payload_with_wire(
             payload.row_count
         )));
     }
+    payload.validate_shape()?;
     let mut out = Vec::with_capacity(estimate_serialized_payload_size(payload, wire)?);
     if wire == BulkPayloadWire::V2 {
         out.extend_from_slice(BULK_V2_MAGIC);
@@ -235,6 +236,11 @@ pub(crate) fn estimate_serialized_payload_size(
                 }
                 (BulkPayloadWire::Legacy, BulkColumnData::Text { rows, max_len, .. }, _)
                 | (BulkPayloadWire::Legacy, BulkColumnData::Binary { rows, max_len, .. }, _) => {
+                    if *max_len != spec.max_len {
+                        return Err(OdbcError::MalformedPayload(
+                            "Legacy bulk width mismatch".into(),
+                        ));
+                    }
                     checked_payload_size_mul(rows.len(), *max_len)?
                 }
                 (BulkPayloadWire::V2, BulkColumnData::Text { rows, .. }, _)

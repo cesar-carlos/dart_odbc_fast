@@ -658,6 +658,122 @@ fn live_pool() -> std::sync::Arc<odbc_engine::pool::ConnectionPool> {
 
 #[test]
 #[ignore = "requires disposable SQL Server"]
+fn should_bind_variable_widths_when_bulk_v2_declares_no_maximum() {
+    use odbc_engine::engine::ArrayBinding;
+    use odbc_engine::protocol::{
+        bulk_rows_from_vecs, parse_bulk_insert_payload, serialize_bulk_insert_payload_v2,
+        BulkColumnData as Data, BulkColumnSpec, BulkColumnType as Kind, BulkInsertPayload,
+        BulkTimestamp,
+    };
+    use odbc_engine::{execute_query_with_connection, BinaryProtocolDecoder};
+
+    let pool = live_pool();
+    let lease = pool.get().expect("live SQL Server connection");
+    let c = lease.get_connection();
+    let sql = |s: &str| execute_query_with_connection(c, s).expect("bulk fixture SQL");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system time")
+        .as_nanos();
+    let table = format!("bulk_width_{nonce}");
+    c.set_autocommit(false).expect("isolate bulk test");
+    sql(&format!(
+        "CREATE TABLE {table}(id BIGINT NOT NULL, n INT NULL, b VARBINARY(8), label VARCHAR(8), t DATETIME2 NOT NULL)"
+    ));
+    let ts = BulkTimestamp {
+        year: 2024,
+        month: 2,
+        day: 29,
+        hour: 13,
+        minute: 14,
+        second: 15,
+        fraction: 0,
+    };
+    let payload = BulkInsertPayload {
+        table: table.clone(),
+        columns: [
+            ("id", Kind::I64),
+            ("n", Kind::I32),
+            ("b", Kind::Binary),
+            ("label", Kind::Text),
+            ("t", Kind::Timestamp),
+        ]
+        .into_iter()
+        .map(|(name, col_type)| BulkColumnSpec {
+            name: name.into(),
+            col_type,
+            nullable: name == "n",
+            max_len: 0,
+        })
+        .collect(),
+        row_count: 3,
+        column_data: vec![
+            Data::I64 {
+                values: vec![0, 5_000_000_000, -1],
+                null_bitmap: None,
+            },
+            Data::I32 {
+                values: vec![0, 42, -3],
+                null_bitmap: Some(vec![2]),
+            },
+            Data::Binary {
+                rows: bulk_rows_from_vecs(vec![vec![], vec![1, 0, 255], vec![]]),
+                max_len: 0,
+                null_bitmap: None,
+            },
+            Data::Text {
+                rows: bulk_rows_from_vecs(vec![vec![], vec![], b"longer".to_vec()]),
+                max_len: 0,
+                null_bitmap: None,
+            },
+            Data::Timestamp {
+                values: vec![ts; 3],
+                null_bitmap: None,
+            },
+        ],
+    };
+    let wire = serialize_bulk_insert_payload_v2(&payload).expect("valid BLK2");
+    let parsed = parse_bulk_insert_payload(&wire).expect("variable BLK2");
+    let inserted = ArrayBinding::new(1).bulk_insert_generic_range(c, &parsed, 1, 3);
+    let rows = sql(&format!(
+        "SELECT id FROM {table} WHERE DAY(t)=29 AND
+         ((id=5000000000 AND n IS NULL AND b=0x0100ff AND DATALENGTH(label)=0)
+           OR (id=-1 AND n=-3 AND DATALENGTH(b)=0 AND label='longer'))"
+    ));
+    c.rollback().expect("rollback test table and inserted rows");
+    c.set_autocommit(true).expect("restore auto-commit");
+    assert_eq!(inserted.expect("both chunks"), 2);
+    assert_eq!(
+        BinaryProtocolDecoder::parse(&rows)
+            .expect("stored cells")
+            .row_count,
+        2
+    );
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
+fn should_reject_bad_text_shape_when_binding_an_id_and_label() {
+    use odbc_engine::engine::ArrayBinding;
+    use odbc_engine::OdbcError;
+    let pool = live_pool();
+    let lease = pool.get().expect("live SQL Server connection");
+    let binding = ArrayBinding::new(1);
+    for (columns, limit) in [(&["id"][..], 4), (&["id", "label"][..], 2)] {
+        let result = binding.bulk_insert_i32_text(
+            lease.get_connection(),
+            "unused_shape",
+            columns,
+            &[1],
+            &["long".into()],
+            limit,
+        );
+        assert!(matches!(result, Err(OdbcError::ValidationError(_))));
+    }
+}
+
+#[test]
+#[ignore = "requires disposable SQL Server"]
 fn should_preserve_rows_and_nulls_across_memory_and_disk_streams() {
     use odbc_engine::engine::{StreamState, StreamingExecutor};
     let pool = live_pool();

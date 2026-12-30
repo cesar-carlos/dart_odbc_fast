@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:odbc_fast/domain/entities/typed_columnar_result.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/multi_result_parser.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/multi_result_stream_decoder.dart';
+import 'package:odbc_fast/infrastructure/native/protocol/odbc_type.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/stream_frame_decode.dart';
 import 'package:test/test.dart';
 
@@ -28,6 +30,64 @@ Uint8List _wrapResultSetFrame(Uint8List inner) {
 }
 
 void main() {
+  test('should_preserve_types_and_nulls_when_adapting_a_typed_batch', () {
+    final timestamp = DateTime.utc(2024, 2, 29);
+    final binary = Uint8List.fromList([0, 255]);
+    final typed = TypedColumnarResult(
+      rowCount: 2,
+      columns: [
+        TypedColumnInt32(
+          name: 'id',
+          values: Int32List.fromList([-1, 0]),
+          nullBitmap: Uint8List.fromList([2]),
+        ),
+        TypedColumnInt64(
+          name: 'key',
+          values: Int64List.fromList([5000000000, 0]),
+          nullBitmap: Uint8List.fromList([2]),
+        ),
+        TypedColumnFloat64(
+          name: 'ratio',
+          values: Float64List.fromList([1.5, 0]),
+          nullBitmap: Uint8List.fromList([2]),
+        ),
+        for (final (kind, value) in [
+          (TypedColumnKind.bool_, false),
+          (TypedColumnKind.string, 'é'),
+          (TypedColumnKind.bytes, binary),
+          (TypedColumnKind.dateTime, timestamp),
+          (TypedColumnKind.decimal, '1.00'),
+          (TypedColumnKind.unknown, 'opaque'),
+        ])
+          TypedColumnObject<Object>(
+            name: kind.name,
+            kind: kind,
+            values: [value, null],
+          ),
+      ],
+    );
+    final result = parsedRowBufferFromTypedColumnar(typed);
+    expect(result.rowCount, 2);
+    expect(result.columnCount, 9);
+    expect(result.columnNames, typed.columns.map((column) => column.name));
+    expect(result.columns.map((column) => column.type), [
+      OdbcType.integer,
+      OdbcType.bigInt,
+      OdbcType.doublePrecision,
+      OdbcType.boolean,
+      OdbcType.varchar,
+      OdbcType.binary,
+      OdbcType.timestamp,
+      OdbcType.decimal,
+      OdbcType.varchar,
+    ]);
+    expect(
+      result.rows.first,
+      [-1, 5000000000, 1.5, false, 'é', binary, timestamp, '1.00', 'opaque'],
+    );
+    expect(result.rows.last, everyElement(isNull));
+  });
+
   group('decodeBatchedStreamFrame', () {
     test('should_decode_columnar_v2_frame_to_parsed_row_buffer', () {
       final frame = _buildColumnarV2Frame();

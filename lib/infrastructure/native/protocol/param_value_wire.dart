@@ -280,6 +280,9 @@ Uint8List serializeDirectedParamList(
   final ParamValue v;
   switch (tag) {
     case _tagNull:
+      if (len != 0) {
+        throw const FormatException('ParamValue::Null expected 0 length');
+      }
       v = const ParamValueNull();
     case _tagString:
       v = ParamValueString(

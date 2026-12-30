@@ -161,13 +161,7 @@ impl MultiResultWriter {
     /// Appends a result-set payload (moves bytes into the MULT buffer).
     pub fn push_result_set(&mut self, mut payload: Vec<u8>) -> Result<()> {
         self.ensure_item_budget()?;
-        if payload.len() > MAX_MULTI_RESULT_PAYLOAD {
-            return Err(OdbcError::ResourceLimitReached(format!(
-                "multi-result item payload {} exceeds limit {}",
-                payload.len(),
-                MAX_MULTI_RESULT_PAYLOAD
-            )));
-        }
+        check_payload_len(payload.len())?;
         let len = checked_u32_len(payload.len(), "multi-result item payload")?;
         self.buf.reserve(MIN_ITEM_LEN.saturating_add(payload.len()));
         self.buf.push(TAG_RESULT_SET);
@@ -201,12 +195,7 @@ impl MultiResultWriter {
     }
 
     fn ensure_item_budget(&self) -> Result<()> {
-        if self.count >= MAX_MULTI_RESULT_ITEMS {
-            return Err(OdbcError::ResourceLimitReached(format!(
-                "multi-result item count exceeds limit {MAX_MULTI_RESULT_ITEMS}"
-            )));
-        }
-        Ok(())
+        check_item_count(self.count + 1)
     }
 }
 
@@ -216,14 +205,36 @@ impl Default for MultiResultWriter {
     }
 }
 
+fn check_item_count(count: usize) -> Result<()> {
+    if count > MAX_MULTI_RESULT_ITEMS {
+        return Err(OdbcError::ResourceLimitReached(format!(
+            "multi-result item count exceeds limit {MAX_MULTI_RESULT_ITEMS}"
+        )));
+    }
+    Ok(())
+}
+
+fn check_payload_len(len: usize) -> Result<()> {
+    if len > MAX_MULTI_RESULT_PAYLOAD {
+        return Err(OdbcError::ResourceLimitReached(format!(
+            "multi-result item payload {len} exceeds limit {MAX_MULTI_RESULT_PAYLOAD}"
+        )));
+    }
+    Ok(())
+}
+
 fn estimate_payload_size(items: &[MultiResultItem]) -> Result<usize> {
+    check_item_count(items.len())?;
     let mut size = 0usize;
     for item in items {
         size = checked_add_len(size, MIN_ITEM_LEN)?;
         size = checked_add_len(
             size,
             match item {
-                MultiResultItem::ResultSet(b) => b.len(),
+                MultiResultItem::ResultSet(b) => {
+                    check_payload_len(b.len())?;
+                    b.len()
+                }
                 MultiResultItem::RowCount(_) => 8,
             },
         )?;
@@ -383,6 +394,59 @@ fn validate_item_count(data: &[u8], offset: usize, count: usize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_enforce_per_item_limit_before_reserving_payload_storage() {
+        assert!(check_payload_len(MAX_MULTI_RESULT_PAYLOAD).is_ok());
+        assert!(matches!(
+            check_payload_len(MAX_MULTI_RESULT_PAYLOAD + 1),
+            Err(OdbcError::ResourceLimitReached(_))
+        ));
+    }
+
+    #[test]
+    fn should_keep_last_valid_item_when_writer_reaches_limit() {
+        let mut writer = MultiResultWriter::default();
+        for _ in 0..MAX_MULTI_RESULT_ITEMS {
+            writer.push_row_count(-1).expect("count within MULT budget");
+        }
+        assert!(matches!(
+            writer.push_result_set(vec![1]),
+            Err(OdbcError::ResourceLimitReached(_))
+        ));
+        let bytes = writer.finish().expect("failed push leaves writer intact");
+        let items = decode_multi(&bytes).expect("maximum legal item count");
+        assert_eq!(
+            items,
+            vec![MultiResultItem::RowCount(-1); MAX_MULTI_RESULT_ITEMS]
+        );
+    }
+
+    #[test]
+    fn should_reject_undecodable_counts_when_encoding_either_version() {
+        let mut items = vec![MultiResultItem::RowCount(1); MAX_MULTI_RESULT_ITEMS];
+        for bytes in [encode_multi_v1(&items), encode_multi(&items)] {
+            assert_eq!(decode_multi(&bytes).expect("legal count"), items);
+        }
+        items.push(MultiResultItem::ResultSet(vec![]));
+        for result in [try_encode_multi(&items), try_encode_multi_v1(&items)] {
+            assert!(matches!(result, Err(OdbcError::ResourceLimitReached(_))));
+        }
+        assert!(encode_multi(&items).is_empty());
+        assert!(encode_multi_v1(&items).is_empty());
+    }
+
+    #[test]
+    fn should_reject_incomplete_second_header_when_first_payload_consumes_space() {
+        let bytes = encode_multi(&[MultiResultItem::RowCount(2), MultiResultItem::RowCount(3)]);
+        let second = HEADER_V2_LEN + MIN_ITEM_LEN + 8;
+        for n in 0..MIN_ITEM_LEN {
+            assert!(matches!(
+                decode_multi(&bytes[..second + n]),
+                Err(OdbcError::ValidationError(_))
+            ));
+        }
+    }
 
     #[test]
     fn multi_result_writer_round_trips_like_try_encode_multi() {

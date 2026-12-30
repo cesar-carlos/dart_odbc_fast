@@ -3,8 +3,8 @@ mod insert_sql;
 mod validation;
 
 use crate::error::{OdbcError, Result};
-use crate::protocol::bulk_insert::BulkInsertPayload;
-use column_buffers::{fill_column, spec_to_buffer_desc};
+use crate::protocol::bulk_insert::{BulkInsertPayload, MAX_BULK_CELL_LEN};
+use column_buffers::{binding_width, buffer_for_range, fill_column};
 use insert_sql::{placeholders, quote_column_list};
 use odbc_api::buffers::BufferDesc;
 use odbc_api::Connection;
@@ -100,6 +100,12 @@ impl ArrayBinding {
             return Ok(0);
         }
 
+        if columns.len() != 2 {
+            return Err(OdbcError::ValidationError(
+                "Expected ID and text columns".into(),
+            ));
+        }
+        let max_str_len = binding_width(max_str_len, names.iter().map(String::len))?;
         let qtable = quote_qualified_default(table)?;
         let qcol0 = crate::engine::identifier::quote_identifier_default(columns[0])?;
         let qcol1 = crate::engine::identifier::quote_identifier_default(columns[1])?;
@@ -107,11 +113,9 @@ impl ArrayBinding {
         let prepared = conn.prepare(&sql).map_err(OdbcError::from)?;
         let descs = [
             BufferDesc::I32 { nullable: false },
-            BufferDesc::Text {
-                max_str_len: max_str_len.max(1),
-            },
+            BufferDesc::Text { max_str_len },
         ];
-        let capacity = self.paramset_size.min(n_rows);
+        let capacity = batch_capacity(self.paramset_size.min(n_rows), &descs);
         let mut inserter = prepared
             .into_column_inserter(capacity, descs)
             .map_err(OdbcError::from)?;
@@ -173,11 +177,7 @@ impl ArrayBinding {
             return Ok(0);
         }
         let n_cols = payload.columns.len();
-        if payload.column_data.len() != n_cols {
-            return Err(OdbcError::ValidationError(
-                "column_data length must match columns length".to_string(),
-            ));
-        }
+        payload.validate_shape()?;
 
         let mut col_list = String::with_capacity(payload.columns.len().saturating_mul(8));
         for (idx, s) in payload.columns.iter().enumerate() {
@@ -195,10 +195,11 @@ impl ArrayBinding {
         let descs: Vec<BufferDesc> = payload
             .columns
             .iter()
-            .map(spec_to_buffer_desc)
+            .zip(&payload.column_data)
+            .map(|(spec, data)| buffer_for_range(spec, data, start..end))
             .collect::<Result<Vec<_>>>()?;
 
-        let capacity = self.paramset_size.min(n_rows);
+        let capacity = batch_capacity(self.paramset_size.min(n_rows), &descs);
         let prepared = conn.prepare(&sql).map_err(OdbcError::from)?;
         let mut inserter = prepared
             .into_column_inserter(capacity, descs)
@@ -227,6 +228,16 @@ impl ArrayBinding {
     }
 }
 
+// ODBC reserves the widest slot for every row. Avoid multiplying a single
+// large value by the full parameter set, while always fitting one row.
+fn batch_capacity(requested: usize, descs: &[BufferDesc]) -> usize {
+    let stride = descs
+        .iter()
+        .map(BufferDesc::bytes_per_row)
+        .fold(0usize, usize::saturating_add);
+    requested.min((MAX_BULK_CELL_LEN / stride.max(1)).max(1))
+}
+
 impl Default for ArrayBinding {
     fn default() -> Self {
         Self::new(DEFAULT_PARAMSET_SIZE)
@@ -235,9 +246,51 @@ impl Default for ArrayBinding {
 
 #[cfg(test)]
 mod tests {
+    use super::column_buffers::spec_to_buffer_desc;
     use super::*;
     use crate::error::OdbcError;
     use crate::protocol::bulk_insert::{BulkColumnSpec, BulkColumnType};
+
+    #[test]
+    fn should_bound_parameter_set_when_wide_cells_need_large_slots() {
+        let wide = BufferDesc::Binary {
+            length: MAX_BULK_CELL_LEN,
+        };
+        assert_eq!(batch_capacity(1000, &[wide]), 1);
+        assert_eq!(
+            batch_capacity(32, &[BufferDesc::I64 { nullable: false }]),
+            32
+        );
+        assert!(matches!(
+            binding_width(0, [MAX_BULK_CELL_LEN + 1].into_iter()),
+            Err(OdbcError::ResourceLimitReached(_))
+        ));
+        assert_eq!(binding_width(0, [0, 0].into_iter()).expect("all empty"), 1);
+    }
+
+    #[test]
+    fn should_check_byte_width_only_in_the_selected_bulk_range() {
+        use crate::protocol::{bulk_rows_from_vecs, BulkColumnData};
+        let spec = BulkColumnSpec {
+            name: "label".into(),
+            col_type: BulkColumnType::Text,
+            nullable: false,
+            max_len: 2,
+        };
+        let data = BulkColumnData::Text {
+            rows: bulk_rows_from_vecs(vec![b"abc".to_vec(), "é".as_bytes().to_vec()]),
+            max_len: 2,
+            null_bitmap: None,
+        };
+        assert!(matches!(
+            buffer_for_range(&spec, &data, 0..2),
+            Err(OdbcError::ValidationError(_))
+        ));
+        assert!(matches!(
+            buffer_for_range(&spec, &data, 1..2),
+            Ok(BufferDesc::Text { max_str_len: 2 })
+        ));
+    }
 
     #[test]
     fn test_array_binding_new() {

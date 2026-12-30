@@ -192,6 +192,83 @@ pub struct BulkInsertPayload {
     pub column_data: Vec<BulkColumnData>,
 }
 
+impl BulkInsertPayload {
+    /// Manually built batches must satisfy the same shape as decoded batches
+    /// before indexing rows or writing any part of the batch.
+    pub(crate) fn validate_shape(&self) -> Result<()> {
+        // Empty batches may carry just the schema in both wire versions.
+        if self.row_count == 0 && self.column_data.is_empty() {
+            return Ok(());
+        }
+        if self.column_data.len() != self.columns.len() {
+            return Err(OdbcError::MalformedPayload(
+                "Bulk column count mismatch".into(),
+            ));
+        }
+        let count = self.row_count as usize;
+        for (spec, data) in self.columns.iter().zip(&self.column_data) {
+            let (len, bitmap) = match (data, &spec.col_type) {
+                (
+                    BulkColumnData::I32 {
+                        values,
+                        null_bitmap,
+                    },
+                    BulkColumnType::I32,
+                ) => (values.len(), null_bitmap),
+                (
+                    BulkColumnData::I64 {
+                        values,
+                        null_bitmap,
+                    },
+                    BulkColumnType::I64,
+                ) => (values.len(), null_bitmap),
+                (
+                    BulkColumnData::Timestamp {
+                        values,
+                        null_bitmap,
+                    },
+                    BulkColumnType::Timestamp,
+                ) => (values.len(), null_bitmap),
+                (
+                    BulkColumnData::Text {
+                        rows, null_bitmap, ..
+                    },
+                    BulkColumnType::Text | BulkColumnType::Decimal,
+                )
+                | (
+                    BulkColumnData::Binary {
+                        rows, null_bitmap, ..
+                    },
+                    BulkColumnType::Binary,
+                ) => (rows.len(), null_bitmap),
+                _ => {
+                    return Err(OdbcError::ValidationError(
+                        "Bulk column data does not match spec".into(),
+                    ))
+                }
+            };
+            if len != count {
+                return Err(OdbcError::MalformedPayload(format!(
+                    "row count mismatch: expected {count}, got {len}"
+                )));
+            }
+            let expected = if spec.nullable {
+                null_bitmap_size(count)
+            } else {
+                0
+            };
+            if bitmap.as_ref().map_or(0, Vec::len) != expected
+                || (!spec.nullable && bitmap.is_some())
+            {
+                return Err(OdbcError::MalformedPayload(
+                    "Bulk null bitmap length mismatch".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum BulkColumnData {
     I32 {

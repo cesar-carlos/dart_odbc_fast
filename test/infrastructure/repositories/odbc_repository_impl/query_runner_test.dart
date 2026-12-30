@@ -29,6 +29,74 @@ void main() {
       connectionId = conn!.id;
     });
 
+    test('should_preserve_malformed_payload_when_prepared_result_is_truncated',
+        () async {
+      final stmt =
+          (await repository.prepare(connectionId, 'SELECT 1')).getOrNull()!;
+      native
+        ..executePreparedResult = Uint8List.fromList([1, 2, 3])
+        ..globalStructuredError = const StructuredError(
+          sqlState: sqlState0A000,
+          nativeCode: 99,
+          message: 'unrelated diagnostic',
+        );
+      final result = await repository.executePreparedParamValues(
+        connectionId,
+        stmt,
+        null,
+        null,
+      );
+      final failure = result.exceptionOrNull();
+      expect(failure, isA<MalformedPayloadError>());
+      final error = failure! as MalformedPayloadError;
+      expect(error.details.cause, isA<FormatException>());
+      expect(error.details.stackTrace, isNotNull);
+      expect(error.nativeCode, isNull);
+    });
+
+    for (final operation in ['prepare', 'execute', 'cancel', 'close']) {
+      test('should_use_owning_diagnostic_when_${operation}_fails', () async {
+        final stmt =
+            (await repository.prepare(connectionId, 'SELECT 1')).getOrNull()!;
+        native
+          ..prepareResult = 0
+          ..cancelStatementSuccess = false
+          ..closeStatementSuccess = false
+          ..connectionStructuredError = StructuredError(
+            sqlState: '42000'.codeUnits,
+            nativeCode: 102,
+            message: 'scoped failure',
+          )
+          ..globalStructuredError = const StructuredError(
+            sqlState: sqlState0A000,
+            nativeCode: 7,
+            message: 'unrelated diagnostic',
+          );
+        final result = switch (operation) {
+          'prepare' => await repository.prepare(connectionId, 'SELECT 2'),
+          'execute' => await repository.executePreparedParamValues(
+              connectionId,
+              stmt,
+              null,
+              null,
+            ),
+          'cancel' => await repository.cancelStatement(connectionId, stmt),
+          _ => await repository.closeStatement(connectionId, stmt),
+        };
+        final error = result.exceptionOrNull()! as OdbcError;
+        // A failed close means the statement ID was already gone. Rust can
+        // only report this globally, independent of any connection error.
+        if (operation == 'close') {
+          expect(error.sqlState, '0A000');
+          expect(error.nativeCode, 7);
+          return;
+        }
+        expect(error.sqlState, '42000');
+        expect(error.nativeCode, 102);
+        expect(error.message, 'scoped failure');
+      });
+    }
+
     test(
       'connect maps structured error when native connect returns zero',
       () async {

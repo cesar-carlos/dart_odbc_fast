@@ -6,12 +6,69 @@
 /// FFI. A handle subclass isolates orchestration-only scenarios.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:odbc_fast/domain/entities/xid.dart';
 import 'package:odbc_fast/domain/errors/odbc_error.dart';
+import 'package:odbc_fast/infrastructure/native/async_native_odbc_connection.dart';
+import 'package:odbc_fast/infrastructure/native/bindings/odbc_native.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_call_context.dart';
+import 'package:odbc_fast/infrastructure/native/errors/native_execution_stage.dart';
+import 'package:odbc_fast/infrastructure/native/errors/structured_error.dart';
+import 'package:odbc_fast/infrastructure/native/native_odbc_connection.dart';
 import 'package:odbc_fast/infrastructure/native/wrappers/xa_transaction_handle.dart';
 import 'package:test/test.dart';
+
+import '../bindings/test_odbc_bindings.dart';
+
+class _XaNative extends OdbcNative {
+  _XaNative() : super.withBindings(TestOdbcBindings());
+  bool failDiagnostic = false;
+
+  @override
+  int xaRollbackActive(int xaId) => -1;
+
+  @override
+  int xaEnd(int xaId) => throw StateError('missing symbol');
+
+  @override
+  StructuredError? getStructuredErrorForConnection(int connectionId) {
+    if (failDiagnostic) throw StateError('diagnostic unavailable');
+    return StructuredError(
+      sqlState: '40001'.codeUnits,
+      nativeCode: connectionId,
+      message: 'branch conflict',
+    );
+  }
+
+  @override
+  StructuredError? getStructuredError() => null;
+}
+
+class _DelayedXa extends AsyncNativeOdbcConnection {
+  final contexts = <NativeCallContext>[];
+  bool dispatched = true;
+  Future<int> _timeout(int id) async {
+    final context = NativeCallContext.current!;
+    contexts.add(context);
+    context.executionStage = dispatched
+        ? NativeExecutionStage.started
+        : NativeExecutionStage.notStarted;
+    throw TimeoutException('no response');
+  }
+
+  @override
+  Future<int> xaEnd(int xaId) => _timeout(xaId);
+  @override
+  Future<int> xaPrepare(int xaId) => _timeout(xaId);
+  @override
+  Future<int> xaCommitPrepared(int xaId) => _timeout(xaId);
+  @override
+  Future<int> xaRollbackActive(int xaId) => _timeout(xaId);
+  @override
+  Future<int> xaRollbackPrepared(int xaId) async => -1;
+}
 
 void main() {
   Xid mkXid(String label) => Xid(
@@ -19,6 +76,122 @@ void main() {
         gtrid: Uint8List.fromList(label.codeUnits),
         bqual: Uint8List.fromList('b'.codeUnits),
       );
+
+  group('native XA diagnostics', () {
+    late _XaNative native;
+    setUp(() {
+      native = _XaNative();
+      addTearDown(native.dispose);
+    });
+    XaTransactionHandle branch([int? id]) => createNativeXaTransactionHandle(
+          xaId: 3,
+          xid: mkXid('native'),
+          conn: NativeOdbcConnection.testing(native),
+          connectionId: id,
+        );
+
+    test('should_use_connection_diagnostic_when_rollback_fails', () async {
+      final xa = branch(71);
+      expect(xa.lastError, isNull);
+      expect(await xa.rollback(), isFalse);
+      final error = xa.lastError!;
+      expect(error.sqlState, '40001');
+      expect(error.nativeCode, 71);
+      expect(error.details.operation, 'xaRollbackActive');
+      expect(error.details.transactionId, xa.xid.toString());
+    });
+
+    test('should_keep_phase_failure_when_diagnostic_lookup_throws', () async {
+      native.failDiagnostic = true;
+      final xa = branch(71);
+      expect(await xa.rollback(), isFalse);
+      final error = xa.lastError!;
+      expect(error.details.operation, 'xaRollbackActive');
+      expect(
+        error.details.secondaryErrors.single.details.operation,
+        'collectDiagnostic',
+      );
+      expect(
+        error.details.secondaryErrors.single.details.cause,
+        isA<StateError>(),
+      );
+    });
+
+    test('should_keep_transaction_code_when_global_diagnostic_is_absent',
+        () async {
+      final xa = branch();
+      expect(await xa.rollback(), isFalse);
+      expect(xa.lastError?.details.code, OdbcErrorCode.transaction);
+      expect(xa.lastError?.sqlState, isNull);
+    });
+
+    test('should_record_cause_when_native_phase_throws', () async {
+      final xa = branch();
+      await expectLater(xa.end(), throwsStateError);
+      expect(xa.lastError?.details.cause, isA<StateError>());
+      expect(xa.lastError?.details.stackTrace, isNotNull);
+      expect(xa.outcomeUnknown, isTrue);
+    });
+  });
+
+  group('late XA completion', () {
+    late _DelayedXa conn;
+    setUp(() => conn = _DelayedXa());
+    XaTransactionHandle branch([XaState state = XaState.active]) =>
+        createAsyncXaTransactionHandle(
+          xaId: 7,
+          xid: mkXid('delayed'),
+          conn: conn,
+          initialState: state,
+        );
+
+    test('should_keep_commit_uncertain_when_old_phase_replies_again', () async {
+      final xa = branch();
+      await expectLater(xa.end(), throwsA(isA<TimeoutException>()));
+      final end = conn.contexts.single.onReconciled!;
+      end(0);
+      expect(xa.state, XaState.idle);
+      await expectLater(xa.prepare(), throwsA(isA<TimeoutException>()));
+      conn.contexts.last.onReconciled!(0);
+      expect(xa.state, XaState.prepared);
+      await expectLater(xa.commitPrepared(), throwsA(isA<TimeoutException>()));
+      final commit = conn.contexts.last.onReconciled!;
+      commit(null);
+      commit(1);
+      end(0);
+      expect(xa.outcomeUnknown, isTrue);
+      expect(xa.state, XaState.failedAfterPrepare);
+      expect(xa.lastError?.details.outcomeUnknown, isTrue);
+      await expectLater(xa.rollbackPrepared(), throwsA(isA<ValidationError>()));
+      commit(0);
+      expect(xa.state, XaState.committed);
+      expect(xa.lastError?.details.outcomeUnknown, isFalse);
+      end(0);
+      expect(xa.state, XaState.committed);
+    });
+
+    test('should_keep_branch_active_when_timeout_precedes_dispatch', () async {
+      conn.dispatched = false;
+      final xa = branch();
+      await expectLater(xa.rollback(), throwsA(isA<TimeoutException>()));
+      expect(xa.state, XaState.active);
+      expect(xa.outcomeUnknown, isFalse);
+      conn.dispatched = true;
+      await expectLater(xa.rollback(), throwsA(isA<TimeoutException>()));
+      expect(xa.outcomeUnknown, isTrue);
+      conn.contexts.last.onReconciled!(0);
+      expect(xa.state, XaState.rolledBack);
+      expect(xa.outcomeUnknown, isFalse);
+    });
+
+    test('should_identify_failed_phase_when_worker_returns_only_status',
+        () async {
+      final xa = branch(XaState.prepared);
+      expect(await xa.rollbackPrepared(), isFalse);
+      expect(xa.lastError?.details.operation, 'xaRollbackPrepared');
+      expect(xa.lastError?.details.code, OdbcErrorCode.transaction);
+    });
+  });
 
   for (final onePhase in [false, true]) {
     for (final operation in [

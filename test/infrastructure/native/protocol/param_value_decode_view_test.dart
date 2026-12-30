@@ -15,6 +15,19 @@ void main() {
   ];
 
   group('parameter decoding views', () {
+    test('should_reject_nonempty_null_when_another_parameter_follows', () {
+      final wire = Uint8List.fromList([
+        0,
+        1,
+        0,
+        0,
+        0,
+        42,
+        ...serializeParams([const ParamValueInt32(17)]),
+      ]);
+      expect(() => deserializeParamValues(wire), throwsFormatException);
+    });
+
     test('should_return_empty_list_when_view_is_empty', () {
       final empty = Uint8List.sublistView(Uint8List(16), 8, 8);
       expect(deserializeParamValues(empty), isEmpty);

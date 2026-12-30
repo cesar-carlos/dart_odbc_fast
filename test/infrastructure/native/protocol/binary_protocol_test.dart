@@ -5,13 +5,239 @@ import 'package:odbc_fast/domain/entities/query_result.dart';
 import 'package:odbc_fast/domain/entities/typed_columnar_result.dart';
 import 'package:odbc_fast/domain/helpers/typed_columnar_converter.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol.dart';
+import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol_cell_decode.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol_columnar.dart';
+import 'package:odbc_fast/infrastructure/native/protocol/binary_protocol_row_major.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/lazy_string.dart';
+import 'package:odbc_fast/infrastructure/native/protocol/odbc_type.dart';
 import 'package:odbc_fast/infrastructure/native/protocol/param_value.dart';
 import 'package:test/test.dart';
 
 void main() {
   group('BinaryProtocolParser', () {
+    test('should_restore_signed_values_when_integer_cells_are_padded', () {
+      final frame = _createTestBuffer(
+        columns: const [
+          (name: 'a', type: 2),
+          (name: 'b', type: 3),
+          (name: 'c', type: 1),
+        ],
+        rows: [
+          [
+            [...(-2147483648).toBytes(4), 0],
+            [...(-4294967297).toBytes(8), 0, 0],
+            'next',
+          ]
+        ],
+      );
+      expect(
+        BinaryProtocolParser.parse(frame).rows.single,
+        [-2147483648, -4294967297, 'next'],
+      );
+    });
+
+    test('should_decode_integer_views_when_bytes_start_unaligned', () {
+      for (final (type, width, value) in [
+        (OdbcType.integer, 4, -2147483648),
+        (OdbcType.bigInt, 8, -4294967297),
+        (OdbcType.bigInt, 8, 9223372036854775807),
+      ]) {
+        final storage = Uint8List.fromList([255, ...value.toBytes(width)]);
+        final bytes = Uint8List.sublistView(storage, 1);
+        expect(decodeProtocolCell(bytes, type.discriminant), value);
+        expect(decodeProtocolCell(utf8.encode('42'), type.discriminant), '42');
+      }
+    });
+
+    test('should_decode_signed_ascii_when_text_is_representable', () {
+      final input = [
+        '  +12 ',
+        '-7',
+        '0',
+        '00000000000000000000001',
+        '9223372036854775807',
+        '-9223372036854775808',
+        ' ',
+        '+',
+        '-',
+        '1a',
+        'é',
+        '',
+      ];
+      final frame = _createTestBuffer(
+        columns: const [(name: 'n', type: 12)],
+        rows: [
+          for (final text in input) [utf8.encode(text)],
+        ],
+      );
+      expect(BinaryProtocolParser.parse(frame).rows.map((row) => row.single), [
+        12,
+        -7,
+        0,
+        1,
+        9223372036854775807,
+        -9223372036854775808,
+        ' ',
+        '+',
+        '-',
+        '1a',
+        'é',
+        '',
+      ]);
+    });
+
+    test('should_preserve_non_numeric_values_when_legacy_text_is_unknown', () {
+      final frame = _createTestBuffer(
+        columns: const [(name: 'bool', type: 13), (name: 'float', type: 14)],
+        rows: [
+          ['maybe', utf8.encode('não')],
+        ],
+      );
+      expect(BinaryProtocolParser.parse(frame).rows.single, ['maybe', 'não']);
+    });
+
+    test('should_reject_invalid_headers_when_decoding_typed_or_embedded_rows',
+        () {
+      final frame = _createTestBuffer(columns: [], rows: []);
+      for (final offset in [0, 4]) {
+        final invalid = Uint8List.fromList(frame)..[offset] = 99;
+        expect(
+          () => BinaryProtocolParser.parseColumnarToTyped(invalid),
+          throwsFormatException,
+        );
+        expect(() => parseRowMajorV1(invalid), throwsFormatException);
+        if (offset == 4) {
+          expect(
+            () => BinaryProtocolParser.messageLengthFromHeader(invalid),
+            throwsFormatException,
+          );
+        }
+      }
+      ByteData.sublistView(frame)
+        ..setUint16(6, 5, Endian.little)
+        ..setUint32(8, 5, Endian.little);
+      expect(() => BinaryProtocolParser.parse(frame), throwsFormatException);
+    });
+
+    test('should_preserve_outputs_and_cursors_when_typed_query_receives_v1',
+        () {
+      final main = _createTestBuffer(
+        columns: const [
+          (name: 'n', type: 2),
+        ],
+        rows: [
+          [17],
+        ],
+      );
+      final cursor = _createTestBuffer(
+        columns: const [
+          (name: 'k', type: 1),
+        ],
+        rows: [
+          ['result'],
+        ],
+      );
+      final message = Uint8List.fromList([
+        ...main,
+        ...BinaryProtocolParser.outputFooterMagic.toBytes(4),
+        ...1.toBytes(4),
+        ...serializeParams([const ParamValueInt32(21)]),
+        ...BinaryProtocolParser.refCursorFooterMagic.toBytes(4),
+        ...1.toBytes(4),
+        ...cursor.length.toBytes(4),
+        ...cursor,
+      ]);
+      final result = BinaryProtocolParser.parseColumnarWithOutputs(message);
+      expect(fromTypedColumnar(result.columnarResult).rows.single, [17]);
+      expect((result.outputParamValues.single as ParamValueInt32).value, 21);
+      expect(result.refCursorRowBuffers.single.rows.single, ['result']);
+      for (final magic in [
+        BinaryProtocolParser.outputFooterMagic,
+        BinaryProtocolParser.refCursorFooterMagic,
+      ]) {
+        final short = Uint8List.fromList([...main, ...magic.toBytes(4), 1]);
+        expect(
+          () => BinaryProtocolParser.parseColumnarWithOutputs(short),
+          throwsFormatException,
+        );
+      }
+    });
+
+    test('should_preserve_precision_and_nulls_when_typed_columns_are_mixed',
+        () {
+      final bytes = ByteData(8)..setFloat64(0, -0.125, Endian.little);
+      final frame = _createColumnarV2Buffer(
+        columns: const [
+          (name: 'amount', type: 4),
+          (name: 'id', type: 17),
+          (name: 'ratio', type: 15),
+          (name: 'n', type: 12),
+        ],
+        rows: [
+          ['9007199254740993.00', 'abc', bytes.buffer.asUint8List(), '42'],
+          [null, null, null, null],
+        ],
+      );
+      final typed = BinaryProtocolParser.parseColumnarToTyped(frame);
+      expect(typed.columns.first.kind, TypedColumnKind.decimal);
+      expect(fromTypedColumnar(typed).rows, [
+        ['9007199254740993.00', 'abc', -0.125, '42'],
+        [null, null, null, null],
+      ]);
+    });
+
+    for (final (type, width) in [(2, 4), (3, 8)]) {
+      test('should_reject_truncated_padding_when_last_integer_is_${width}B',
+          () {
+        final frame = _createTestBuffer(
+          columns: [(name: 'i', type: type)],
+          rows: [
+            [(-42).toBytes(width)],
+          ],
+        );
+        final length = frame.length - width - 4;
+        ByteData.sublistView(frame).setUint32(length, width + 1, Endian.little);
+        expect(() => BinaryProtocolParser.parse(frame), throwsFormatException);
+      });
+    }
+
+    test('should_preserve_text_when_smallint_exceeds_signed_64_bits', () {
+      final rows = [
+        ['9223372036854775808'],
+        ['-9223372036854775809'],
+        ['18446744073709551617'],
+      ];
+      final frame = _createTestBuffer(
+        columns: const [(name: 'n', type: 12)],
+        rows: rows,
+      );
+      expect(BinaryProtocolParser.parse(frame).rows, rows);
+    });
+
+    test('should_report_format_error_when_embedded_cursor_is_truncated', () {
+      final outer = _createTestBuffer(columns: [], rows: []);
+      final inner = _createTestBuffer(
+        columns: const [(name: 'id', type: 2)],
+        rows: [
+          [1],
+        ],
+      );
+      for (var n = 0; n < inner.length; n++) {
+        final frame = Uint8List.fromList([
+          ...outer,
+          ...BinaryProtocolParser.refCursorFooterMagic.toBytes(4),
+          ...1.toBytes(4),
+          ...n.toBytes(4),
+          ...inner.take(n),
+        ]);
+        expect(
+          () => BinaryProtocolParser.parseWithOutputs(frame),
+          throwsFormatException,
+          reason: 'prefix $n',
+        );
+      }
+    });
+
     test('should_preserve_labels_when_columns_repeat_or_change_in_a_view', () {
       final labels = [
         '',

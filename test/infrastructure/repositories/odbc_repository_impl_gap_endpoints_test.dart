@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:odbc_fast/application/repositories/odbc_repository_extensions.dart';
+import 'package:odbc_fast/domain/entities/connection_options.dart';
 import 'package:odbc_fast/domain/entities/isolation_level.dart';
 import 'package:odbc_fast/domain/entities/odbc_metrics.dart'
     show OdbcMetrics, PreparedStatementMetrics;
@@ -36,6 +38,7 @@ class _FakeAsyncNativeForGapErrors extends AsyncNativeOdbcConnection {
   int clearAllStatementsCode = 0;
   int streamMultiStartBatchedResult = 0;
   Uint8List? executeQueryMultiResult = Uint8List(0);
+  Completer<Uint8List?>? pendingQuery;
 
   /// Return value for [xaStart]; `0` maps to repository QueryError.
   int xaStartResult = 7;
@@ -102,7 +105,7 @@ class _FakeAsyncNativeForGapErrors extends AsyncNativeOdbcConnection {
     ResultEncoding resultEncoding = ResultEncoding.rowMajor,
     int fetchSize = 0,
   }) async =>
-      null;
+      pendingQuery?.future;
 
   @override
   Future<StructuredError?> getStructuredError() async => globalStructuredError;
@@ -326,7 +329,7 @@ class _FakeAsyncNativeForGapErrors extends AsyncNativeOdbcConnection {
     int? maxBufferBytes,
     int fetchSize = 0,
   }) async =>
-      executeQueryMultiResult;
+      pendingQuery == null ? executeQueryMultiResult : pendingQuery!.future;
 
   @override
   Future<int> streamMultiStartBatched(
@@ -359,7 +362,7 @@ class _FakeAsyncNativeForGapErrors extends AsyncNativeOdbcConnection {
     int? maxBufferBytes,
     int fetchSize = 0,
   }) async =>
-      null;
+      pendingQuery?.future;
 
   @override
   Future<String?> detectDriver(String connectionString) async => 'TestDriver';
@@ -1506,6 +1509,68 @@ void main() {
         );
       },
     );
+
+    for (final operation in ['paramBuffer', 'multi', 'multiParams']) {
+      test('should_report_uncertain_timeout_when_${operation}_is_pending',
+          () async {
+        final pending = Completer<Uint8List?>();
+        asyncNative.pendingQuery = pending;
+        final connection = (await repository.connect(
+          'DSN=Fake',
+          options: const ConnectionOptions(
+            queryTimeout: Duration(milliseconds: 10),
+            blockFetchBatchSize: 64,
+            initialResultBufferBytes: 8192,
+          ),
+        ))
+            .getOrNull()!;
+        final result = switch (operation) {
+          'paramBuffer' => await repository.executeQueryParamBuffer(
+              connection.id,
+              'SELECT ?',
+              serializeParams([const ParamValueInt32(42)]),
+            ),
+          'multi' => await repository.executeQueryMultiFull(
+              connection.id,
+              'SELECT 1',
+            ),
+          _ => await repository.executeQueryMultiParamValuesFromObjects(
+              connection.id,
+              'SELECT ?',
+              [42],
+            ),
+        };
+        pending.complete(Uint8List(0));
+        final error = result.exceptionOrNull()! as QueryError;
+        expect(error.code, OdbcErrorCode.timeout);
+        expect(error.details.outcomeUnknown, isTrue);
+        final disconnected = await repository.disconnect(connection.id);
+        expect(disconnected.isSuccess(), isTrue);
+      });
+    }
+
+    test('should_prefer_connection_error_when_param_buffer_returns_null',
+        () async {
+      asyncNative
+        ..connectionStructuredError = StructuredError(
+          sqlState: '22003'.codeUnits,
+          nativeCode: 8115,
+          message: 'out of range',
+        )
+        ..globalStructuredError = StructuredError(
+          sqlState: 'HY000'.codeUnits,
+          nativeCode: 1,
+          message: 'unrelated diagnostic',
+        );
+      final result = await repository.executeQueryParamBuffer(
+        connectionId,
+        'SELECT ?',
+        serializeParams([const ParamValueInt32(42)]),
+      );
+      final error = result.exceptionOrNull()! as QueryError;
+      expect(error.sqlState, '22003');
+      expect(error.nativeCode, 8115);
+    });
 
     test('detectDriver returns worker driver name', () async {
       final name = await repository.detectDriver('DSN=Any');

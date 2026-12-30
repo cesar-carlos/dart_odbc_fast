@@ -1,10 +1,51 @@
 use crate::error::{OdbcError, Result};
 use crate::protocol::bulk_insert::{
-    is_null, BulkColumnData, BulkColumnSpec, BulkColumnType, BulkTimestamp,
+    is_null, BulkColumnData, BulkColumnSpec, BulkColumnType, BulkTimestamp, MAX_BULK_CELL_LEN,
 };
 use odbc_api::buffers::BufferDesc;
 use odbc_api::handles::AsStatementRef;
 use odbc_api::sys::NULL_DATA;
+
+pub(super) fn binding_width(
+    declared: usize,
+    lengths: impl Iterator<Item = usize>,
+) -> Result<usize> {
+    let actual = lengths.max().unwrap_or(0);
+    if declared.max(actual) > MAX_BULK_CELL_LEN {
+        return Err(OdbcError::ResourceLimitReached(
+            "Bulk binding exceeds MAX_BULK_CELL_LEN".into(),
+        ));
+    }
+    if declared != 0 && actual > declared {
+        return Err(OdbcError::ValidationError(format!(
+            "Bulk value requires {actual} bytes, maximum is {declared}"
+        )));
+    }
+    Ok(declared.max(actual).max(1))
+}
+
+pub(super) fn buffer_for_range(
+    spec: &BulkColumnSpec,
+    data: &BulkColumnData,
+    range: std::ops::Range<usize>,
+) -> Result<BufferDesc> {
+    let mut desc = spec_to_buffer_desc(spec)?;
+    if let BulkColumnData::Text { rows, .. } | BulkColumnData::Binary { rows, .. } = data {
+        // BLK2 allows max_len=0. Determine the width before executing the
+        // first chunk so a later wide value cannot cause a partial write.
+        let width = binding_width(spec.max_len, rows[range].iter().map(|row| row.len()))?;
+        match &mut desc {
+            BufferDesc::Text { max_str_len } => *max_str_len = width,
+            BufferDesc::Binary { length } => *length = width,
+            _ => {
+                return Err(OdbcError::ValidationError(
+                    "Variable column expected".into(),
+                ))
+            }
+        }
+    }
+    Ok(desc)
+}
 
 pub(super) fn spec_to_buffer_desc(spec: &BulkColumnSpec) -> Result<BufferDesc> {
     let nullable = spec.nullable;

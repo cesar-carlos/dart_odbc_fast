@@ -158,7 +158,15 @@ class XaTransactionHandle {
       );
 
   void _reconcile(String operation, int? status) {
-    if (status != 0) return;
+    // A duplicate reply from an earlier phase cannot settle a later decision
+    // or reopen a completed branch.
+    final error = _lastError;
+    if (status != 0 ||
+        !_outcomeUnknown ||
+        error == null ||
+        error.details.operation != operation) {
+      return;
+    }
     _state = switch (operation) {
       'xaEnd' => XaState.idle,
       'xaPrepare' => XaState.prepared,
@@ -167,10 +175,8 @@ class XaTransactionHandle {
       _ => _state,
     };
     _outcomeUnknown = false;
-    if (_lastError case final error?) {
-      _lastError =
-          error.withDetails(error.details.copyWith(outcomeUnknown: false));
-    }
+    _lastError =
+        error.withDetails(error.details.copyWith(outcomeUnknown: false));
   }
 
   Future<bool> end() async {

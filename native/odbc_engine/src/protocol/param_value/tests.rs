@@ -7,6 +7,82 @@ use odbc_api::{
 use std::num::NonZeroUsize;
 
 #[test]
+fn should_preserve_bigint_when_promoting_a_following_integer() {
+    let params = [ParamValue::BigInt(i64::MIN), ParamValue::Integer(3)];
+    let bound = param_values_to_input_params_with_inference(&params)
+        .expect("inference")
+        .expect("shared integer family");
+    assert!(bound.iter().all(|p| p.data_type() == DataType::BigInt));
+    assert_eq!(
+        param_values_to_strings(&params).expect("exact integer strings"),
+        [Some(i64::MIN.to_string()), Some("3".into())]
+    );
+}
+
+#[test]
+fn should_respect_each_descriptor_when_adjacent_parameters_differ() {
+    let params = [
+        ParamValue::Null,
+        ParamValue::BigInt(i64::MAX),
+        ParamValue::Decimal("3.10".into()),
+        ParamValue::Null,
+    ];
+    let unknown = ParameterDescription {
+        nullability: Nullability::Nullable,
+        data_type: DataType::Unknown,
+    };
+    let descriptions = [
+        ParameterDescription {
+            data_type: DataType::BigInt,
+            ..unknown
+        },
+        unknown,
+        unknown,
+        unknown,
+    ];
+    let bound = param_values_to_input_params_with_descriptions(&params, &descriptions)
+        .expect("mixed descriptors");
+    assert_eq!(bound[0].data_type(), DataType::BigInt);
+    assert_eq!(bound[1].data_type(), DataType::BigInt);
+    assert_eq!(
+        bound[2].data_type(),
+        "3.10".to_owned().into_parameter().data_type()
+    );
+    assert_eq!(
+        bound[3].data_type(),
+        Option::<String>::None.into_parameter().data_type()
+    );
+    assert!(matches!(
+        param_values_to_input_params_with_descriptions(&[ParamValue::RefCursorOut], &[unknown]),
+        Err(OdbcError::ValidationError(_))
+    ));
+}
+
+#[test]
+fn should_reject_nonempty_null_when_decoding_concatenated_params() {
+    let mut bytes = vec![TAG_NULL, 1, 0, 0, 0, 42];
+    bytes.extend(ParamValue::Integer(17).serialize());
+    assert!(matches!(
+        deserialize_params(&bytes),
+        Err(OdbcError::ValidationError(_))
+    ));
+}
+
+#[test]
+fn should_reject_invalid_scalar_payloads_when_lengths_fit_the_frame() {
+    for tag in [TAG_STRING, TAG_DECIMAL, TAG_INTEGER, TAG_BIGINT] {
+        let bytes = [tag, 1, 0, 0, 0, 0xff];
+        assert!(
+            matches!(
+                ParamValue::deserialize(&bytes),
+                Err(OdbcError::ValidationError(_))
+            ),
+            "tag {tag}"
+        );
+    }
+}
+
+#[test]
 fn test_param_value_null_roundtrip() {
     let p = ParamValue::Null;
     let enc = p.serialize();

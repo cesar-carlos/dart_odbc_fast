@@ -48,16 +48,8 @@ class OdbcQueryPreparedRunner {
 
       if (stmtId == 0) {
         return await ffi.convertNativeErrorToFailure<int>(
-          errorFactory: ({
-            required message,
-            sqlState,
-            nativeCode,
-          }) =>
-              QueryError(
-            message: message,
-            sqlState: sqlState,
-            nativeCode: nativeCode,
-          ),
+          errorFactory: odbcQueryErrorFactory,
+          nativeConnectionId: nativeId,
           fallbackMessage: 'Failed to prepare statement',
         );
       }
@@ -133,6 +125,7 @@ class OdbcQueryPreparedRunner {
     );
     if (ownership != null) return ownership;
 
+    final nativeId = state.connectionIds[connectionId];
     try {
       final pv = params == null || params.isEmpty ? null : params;
       final timeoutMs = options?.timeout?.inMilliseconds ?? 0;
@@ -171,33 +164,15 @@ class OdbcQueryPreparedRunner {
       );
       if (qr == null) {
         return await ffi.convertNativeErrorToFailure<QueryResult>(
-          errorFactory: ({
-            required message,
-            sqlState,
-            nativeCode,
-          }) =>
-              QueryError(
-            message: message,
-            sqlState: sqlState,
-            nativeCode: nativeCode,
-          ),
+          errorFactory: odbcQueryErrorFactory,
+          nativeConnectionId: nativeId,
           fallbackMessage: 'Failed to execute prepared statement',
         );
       }
       return Success(qr);
-    } on Exception catch (e) {
-      return ffi.convertNativeErrorToFailure<QueryResult>(
-        errorFactory: ({
-          required message,
-          sqlState,
-          nativeCode,
-        }) =>
-            QueryError(
-          message: message,
-          sqlState: sqlState,
-          nativeCode: nativeCode,
-        ),
-        fallbackMessage: e.toString(),
+    } on Exception catch (e, st) {
+      return Failure(
+        translateOdbcError(e, operation: 'executePrepared', stackTrace: st),
       );
     }
   }
@@ -280,6 +255,7 @@ class OdbcQueryPreparedRunner {
     );
     if (ownership != null) return ownership;
 
+    final nativeId = state.connectionIds[connectionId];
     try {
       final ok = ffi.isAsync
           ? await ffi.async.cancelStatement(stmtId)
@@ -288,6 +264,7 @@ class OdbcQueryPreparedRunner {
 
       final result = await ffi.convertNativeErrorToFailure<Unit>(
         errorFactory: odbcQueryErrorFactory,
+        nativeConnectionId: nativeId,
         fallbackMessage: 'Failed to cancel statement',
       );
       final error = result.exceptionOrNull();
