@@ -5,11 +5,11 @@ Versions: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
 
-## [Unreleased]
+## [5.3.3] - 2026-12-31
 
 ### Fixed
 
-- SQL Server places `OUTPUT` before the outer DML clause, ignoring quoted
+- SQL Server queries insert `OUTPUT` in the outer statement, ignoring quoted
   text, comments and nested queries. Empty output projections are rejected.
 - Text `OUT` and `INOUT` bindings exclude the terminating NUL from the
   declared column size, avoiding SQL Server error 8018 on Windows.
@@ -20,6 +20,22 @@ Earlier releases: [history through 3.10.1](CHANGELOG_ARCHIVE.md).
   successful items. SQL logs retain UTF-8 identifiers.
 - Worker diagnostics retain connection, transaction and attempt information.
   Stream cleanup errors no longer surface twice after a timeout or query error.
+- Queries and streams preserve SQLSTATE and native driver codes across worker
+  boundaries. Unexpected async poll results now fail explicitly. Failed
+  fetches no longer report the previous frame's byte count or stream status.
+- Bulk inserts validate bindings and integer ranges before writing rows.
+  Decoders reject malformed parameter and multi-result payloads.
+- Late XA replies can no longer reopen a completed branch or resolve a
+  different transaction phase.
+
+### Testing
+
+- Added Dart and Rust regression tests for these fixes. CI checks all 11
+  Criterion comparisons and fails on performance regressions. Offline Dart
+  coverage detects stalled test runs and retries the affected group once.
+
+The public Dart API and native ABI are unchanged. Use the matching 5.3.3
+native library for the SQL Server, bulk insert and streaming fixes.
 
 ## [5.3.2] - 2026-12-29
 
