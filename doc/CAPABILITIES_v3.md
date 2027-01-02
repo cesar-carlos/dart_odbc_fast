@@ -23,6 +23,15 @@ queries that switch from block fetching to per-row reads.
 The SQLite3 ODBC 0.9998 control passed the accented literal in direct and
 prepared queries. See the [issue 22 test matrix](Features/PLANO_ISSUE_22.md).
 
+## SQL Anywhere read evidence
+
+The Sybase ASE column below describes a different engine. A Windows x64
+consumer used SQL Anywhere 16.0.0.2043 through ODBC with a dedicated
+reader and bound filters. It verified ordered pagination and per-page
+rollback with 5.3.1 and 5.3.2. The [5.3.3 checks](TESTING.md#sql-anywhere-read-checks)
+cover a narrower driver path. No SQL Anywhere plugin, session guarantee
+across pages or write certification follows from those reads.
+
 ## Traits
 
 | Trait                | File                                                                                                             | Purpose                                                     |
@@ -54,11 +63,17 @@ BCP via `sqlncli11.dll`/`msodbcsql17/18.dll` (Windows-only feature `sqlserver-bc
 
 ## Transaction control matrix (released in v3.4.0)
 
+Since 5.3.0 the [PostgreSQL transaction path](../native/odbc_engine/src/engine/transaction/lifecycle.rs)
+sets isolation and read-only mode together, then [checks the effective mode](../native/odbc_engine/src/engine/transaction/dialect_sql.rs)
+with `SHOW transaction_read_only`. A caller requiring read-only access
+must also restrict database privileges and verify enforcement for its
+driver. Rollback alone cannot prevent a write.
+
 | Capability \ Engine                           | SQL Server                                                                            | PostgreSQL                                     | MySQL / MariaDB                                  | Oracle                      | DB2                             | SQLite                       | Snowflake                     |
 | --------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------ | --------------------------- | ------------------------------- | ---------------------------- | ----------------------------- |
 | Isolation levels (`SET TRANSACTION`)          | full                                                                                  | full                                           | full                                             | RC + SER only†              | UR/CS/RS/RR                     | PRAGMA‡                      | skip§                         |
 | Savepoints (`SAVEPOINT` / `SAVE TRANSACTION`) | full (SQL Server dialect)                                                             | SQL-92                                         | SQL-92                                           | SQL-92                      | SQL-92                          | SQL-92                       | SQL-92                        |
-| `TransactionAccessMode.readOnly` (Sprint 4.1) | no-op¶                                                                                | `SET TRANSACTION READ ONLY`                    | `SET TRANSACTION READ ONLY`                      | `SET TRANSACTION READ ONLY` | `SET TRANSACTION READ ONLY`     | no-op¶                       | no-op¶                        |
+| `TransactionAccessMode.readOnly` (Sprint 4.1) | no-op¶                                                                                | Combined isolation and read-only check         | `SET TRANSACTION READ ONLY`                      | `SET TRANSACTION READ ONLY` | `SET TRANSACTION READ ONLY`     | no-op¶                       | no-op¶                        |
 | `LockTimeout` (Sprint 4.2)                    | `SET LOCK_TIMEOUT <ms>`                                                               | `SET LOCAL lock_timeout = '<ms>ms'`            | `SET SESSION innodb_lock_wait_timeout = <s>`#    | (per-statement only)        | `SET CURRENT LOCK TIMEOUT <s>`# | `PRAGMA busy_timeout = <ms>` | (statement timeout, not lock) |
 | `runInTransaction<T>` (Sprint 4.4)            | universal — pure Service-layer wrapper around the matrix above; works on every engine | —                                              | —                                                | —                           | —                               | —                            | —                             |
 | `runInXaTransaction<T>`                       | universal helper on `IOdbcService` (2PC or `onePhase`); engine support follows the XA row below | — | — | — | — | — | — |

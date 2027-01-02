@@ -125,6 +125,30 @@ Quick start (PostgreSQL):
 pwsh scripts/docker_e2e.ps1
 ```
 
+### SQL Anywhere read checks
+
+External Windows x64 integration evidence, SQL Anywhere 16.0.0.2043.
+Keep the Dart package and native library versions together. The rows
+below describe separate runs on disposable databases.
+
+| Version | Observed scope |
+| --- | --- |
+| 5.3.1 | A restricted reader returned 2,501 ordered keys in pages of 1,000 or 250. Each read transaction ended in rollback. |
+| 5.3.2 | A Release consumer matched 3,472 unique reads to rollbacks across eight rounds. Application permission checks and host contention affected timing. |
+| 5.3.3 | Four consumer checks covered `TOP … START AT`, ordered paging of 2,501 synthetic records at both sizes, live streaming and cancellation. |
+
+For a new driver build, record the DBMS, driver and native library
+versions. Compare every key and exact decimal total on a stable source.
+Check empty and exact-page boundaries, cancellation and resource cleanup.
+A caller must pin the connection for a local transaction and serialize
+access until completion. Separate reads can observe different snapshots.
+Keep cross-request authorization and session recovery in the application.
+
+The 5.3.3 consumer checks leave the full paginated application comparison
+and other driver versions open. They do not certify SQL Anywhere writes,
+savepoints or XA. See the [capability matrix](CAPABILITIES_v3.md#sql-anywhere-read-evidence)
+and [driver validation backlog](Features/PENDING_IMPLEMENTATIONS.md#11-certificação-com-drivers-reais).
+
 ### Prepared description
 
 Use a new disposable PostgreSQL database with Unicode psqlODBC. Set
